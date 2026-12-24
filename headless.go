@@ -1,11 +1,13 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -13,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"power-mine/internal/account"
 	"power-mine/internal/domain"
 	"power-mine/internal/javasvc"
 	"power-mine/internal/minecraft"
@@ -58,6 +61,15 @@ func runHeadless(ctx context.Context, args []string) int {
 	app := NewApp()
 	app.headless = true
 	app.initServices(ctx, dataDir)
+	if command == "local-server-manager" {
+		if err := runHeadlessLocalServerManager(app, os.Stdin, os.Stdout); err != nil {
+			app.stopRunningLocalServers(15 * time.Second)
+			fmt.Fprintln(os.Stderr, err)
+			return 1
+		}
+		app.stopRunningLocalServers(15 * time.Second)
+		return 0
+	}
 
 	var result interface{}
 	switch command {
@@ -80,6 +92,61 @@ func runHeadless(ctx context.Context, args []string) int {
 	}
 	writeHeadless(true, command, result, "")
 	return 0
+}
+
+type localServerManagerRequest struct {
+	Operation string                  `json:"operation"`
+	ID        string                  `json:"id,omitempty"`
+	Input     domain.LocalServerInput `json:"input,omitempty"`
+}
+
+func runHeadlessLocalServerManager(app *App, input io.Reader, output io.Writer) error {
+	scanner := bufio.NewScanner(input)
+	scanner.Buffer(make([]byte, 4096), 1<<20)
+	writer := bufio.NewWriter(output)
+	defer writer.Flush()
+	for scanner.Scan() {
+		var request localServerManagerRequest
+		response := map[string]interface{}{"ok": false}
+		if err := json.Unmarshal(scanner.Bytes(), &request); err != nil {
+			response["error"] = err.Error()
+		} else {
+			var data interface{}
+			var err error
+			switch request.Operation {
+			case "list":
+				data, err = app.ListLocalServers()
+			case "create":
+				data, err = app.CreateLocalServer(request.Input)
+			case "install":
+				data, err = app.InstallLocalServer(request.ID)
+			case "start":
+				data, err = app.StartLocalServer(request.ID)
+			case "stop":
+				data, err = app.StopLocalServer(request.ID)
+			case "shutdown":
+				data = map[string]string{"status": "stopping"}
+			default:
+				err = fmt.Errorf("unknown local server operation %q", request.Operation)
+			}
+			if err != nil {
+				response["error"] = err.Error()
+			} else {
+				response["ok"] = true
+				response["data"] = data
+			}
+		}
+		if err := json.NewEncoder(writer).Encode(response); err != nil {
+			return err
+		}
+		if err := writer.Flush(); err != nil {
+			return err
+		}
+		if request.Operation == "shutdown" && response["ok"] == true {
+			return nil
+		}
+	}
+	return scanner.Err()
 }
 
 func parseHeadlessDataDir(args []string) (string, []string, error) {
@@ -188,6 +255,9 @@ func runHeadlessLaunch(ctx context.Context, app *App, args []string) (headlessLa
 	flags.SetOutput(os.Stderr)
 	profileID := flags.String("profile-id", "", "profile id")
 	quickPlaySingleplayer := flags.String("quick-play-singleplayer", "", "singleplayer world name to open with Minecraft Quick Play")
+	quickPlayMultiplayer := flags.String("quick-play-multiplayer", "", "server address to open with Minecraft Quick Play")
+	offlineName := flags.String("offline-name", "", "override offline player name")
+	gameDir := flags.String("game-dir", "", "override game directory for this client instance")
 	if err := flags.Parse(args); err != nil {
 		return headlessLaunchResult{}, err
 	}
@@ -213,6 +283,16 @@ func runHeadlessLaunch(ctx context.Context, app *App, args []string) (headlessLa
 	if err != nil {
 		return headlessLaunchResult{}, err
 	}
+	if *offlineName != "" {
+		currentSettings.Account.OfflineName = *offlineName
+		currentSettings.Account = account.Normalize(currentSettings.Account)
+		if err := account.Validate(currentSettings.Account); err != nil {
+			return headlessLaunchResult{}, err
+		}
+	}
+	if *gameDir != "" {
+		profile.GameDir = *gameDir
+	}
 	javaPath, requiredJava, err := app.javaPathForProfile(profile, currentSettings.JavaPath)
 	if err != nil {
 		return headlessLaunchResult{}, err
@@ -229,7 +309,7 @@ func runHeadlessLaunch(ctx context.Context, app *App, args []string) (headlessLa
 		JavaPath:      javaPath,
 		Memory:        profile.Memory,
 		Account:       currentSettings.Account,
-		ExtraGameArgs: quickPlayArgs(*quickPlaySingleplayer),
+		ExtraGameArgs: quickPlayArgs(*quickPlaySingleplayer, *quickPlayMultiplayer),
 	})
 	if err != nil {
 		return headlessLaunchResult{}, err
@@ -261,12 +341,15 @@ func runHeadlessLaunch(ctx context.Context, app *App, args []string) (headlessLa
 	}, nil
 }
 
-func quickPlayArgs(singleplayer string) []string {
+func quickPlayArgs(singleplayer string, multiplayer ...string) []string {
 	singleplayer = strings.TrimSpace(singleplayer)
-	if singleplayer == "" {
+	if singleplayer != "" {
+		return []string{"--quickPlaySingleplayer", singleplayer}
+	}
+	if len(multiplayer) == 0 || strings.TrimSpace(multiplayer[0]) == "" {
 		return nil
 	}
-	return []string{"--quickPlaySingleplayer", singleplayer}
+	return []string{"--quickPlayMultiplayer", strings.TrimSpace(multiplayer[0])}
 }
 
 func headlessLaunchLog(profile domain.Profile) (string, *os.File, error) {

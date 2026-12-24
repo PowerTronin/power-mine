@@ -46,6 +46,8 @@ export function InstallModrinthModVersionFiles(arg1:string,arg2:string,arg3:stri
 
 export function InstallProfile(arg1:string):Promise<domain.Profile>;
 
+export function LaunchPlayer(arg1:string,arg2:string,arg3:string):Promise<void>;
+
 export function LaunchProfile(arg1:string):Promise<domain.LaunchState>;
 
 export function ListFabricLoaderVersions():Promise<Array<domain.VersionOption>>;
@@ -63,6 +65,8 @@ export function ListModrinthProjectVersions(arg1:string,arg2:string):Promise<Arr
 export function ListModrinthUpdates(arg1:string):Promise<Array<domain.ModrinthUpdatePlan>>;
 
 export function ListNeoForgeLoaderVersions():Promise<Array<domain.VersionOption>>;
+
+export function ListPlayers():Promise<Array<domain.PlayerSession>>;
 
 export function ListProfileGameLogs(arg1:string):Promise<domain.GameLogList>;
 
@@ -119,6 +123,8 @@ export function SetProfileModEnabled(arg1:string,arg2:string,arg3:boolean):Promi
 export function StartLocalServer(arg1:string):Promise<domain.LocalServerRunState>;
 
 export function StopLocalServer(arg1:string):Promise<domain.LocalServerRunState>;
+
+export function StopPlayer(arg1:string):Promise<void>;
 
 export function SyncDetachedLogsWindow(arg1:string):Promise<void>;
 

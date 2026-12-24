@@ -12,9 +12,11 @@ import net.fabricmc.api.ClientModInitializer;
 import net.minecraft.block.Block;
 import net.minecraft.block.BlockState;
 import net.minecraft.client.MinecraftClient;
+import net.minecraft.client.gui.screen.DisconnectedScreen;
 import net.minecraft.client.render.model.BakedModel;
 import net.minecraft.client.render.model.json.ModelTransformationMode;
 import net.minecraft.client.texture.NativeImage;
+import net.minecraft.client.util.NetworkUtils;
 import net.minecraft.client.util.ScreenshotRecorder;
 import net.minecraft.entity.player.PlayerInventory;
 import net.minecraft.inventory.CraftingInventory;
@@ -67,6 +69,7 @@ public final class PowerMineAgentClient implements ClientModInitializer {
             register("GET", "/render/block", token, exchange -> clientThread(() -> blockRender(exchange)));
             register("GET", "/render/screenshot", token, exchange -> clientThread(this::screenshot));
             register("POST", "/inventory/give", token, exchange -> clientThread(() -> giveItem(parseBody(exchange))));
+            register("POST", "/server/open-to-lan", token, exchange -> clientThread(() -> openToLan(parseBody(exchange))));
             register("POST", "/hotbar/select", token, exchange -> clientThread(() -> selectHotbar(parseBody(exchange))));
             register("POST", "/block/place", token, exchange -> clientThread(() -> placeBlock(parseBody(exchange))));
             register("POST", "/block/break", token, exchange -> clientThread(() -> breakBlock(parseBody(exchange))));
@@ -116,15 +119,52 @@ public final class PowerMineAgentClient implements ClientModInitializer {
         JsonObject result = ok();
         result.addProperty("loaded", client.player != null && client.world != null);
         result.addProperty("singleplayer", client.getServer() != null);
+        result.addProperty("screen", client.currentScreen == null ? "" : client.currentScreen.getClass().getName());
+        if (client.currentScreen instanceof DisconnectedScreen disconnected) {
+            result.addProperty("disconnectMessage", disconnected.getNarratedTitle().getString());
+        }
         if (client.player == null || client.world == null) {
             return result;
         }
 
-        result.addProperty("screen", client.currentScreen == null ? "" : client.currentScreen.getClass().getName());
+        MinecraftServer integrated = client.getServer();
+        if (integrated != null && integrated.isRemote()) {
+            result.addProperty("lanPort", integrated.getServerPort());
+            result.addProperty("onlineMode", integrated.isOnlineMode());
+        }
+        JsonArray players = new JsonArray();
+        client.player.networkHandler.getPlayerList().forEach(entry -> players.add(entry.getProfile().getName()));
+        result.add("playerNames", players);
         result.addProperty("dimension", client.world.getRegistryKey().getValue().toString());
         result.add("player", playerJson(client));
         result.add("target", targetJson(client));
         result.add("inventorySummary", inventorySummary(client.player.getInventory()));
+        return result;
+    }
+
+    private JsonObject openToLan(JsonObject body) {
+        MinecraftClient client = requireLoadedClient();
+        MinecraftServer server = requireIntegratedServer(client);
+        int port = body.has("port") ? body.get("port").getAsInt() : 0;
+        if (port < 0 || port > 65535) {
+            throw new IllegalArgumentException("port must be between 0 and 65535");
+        }
+        if (server.isRemote()) {
+            throw new IllegalStateException("world already open to LAN on port " + server.getServerPort());
+        }
+        // IntegratedServer advertises the supplied number, even when it is zero.
+        if (port == 0) {
+            port = NetworkUtils.findLocalPort();
+        }
+        boolean allowCommands = body.has("allowCommands") && body.get("allowCommands").getAsBoolean();
+        boolean opened = server.openToLan(client.interactionManager.getCurrentGameMode(), allowCommands, port);
+        if (!opened) {
+            throw new IllegalStateException("could not open the singleplayer world to LAN");
+        }
+        JsonObject result = ok();
+        result.addProperty("message", "singleplayer world opened to LAN");
+        result.addProperty("port", server.getServerPort());
+        result.addProperty("onlineMode", server.isOnlineMode());
         return result;
     }
 

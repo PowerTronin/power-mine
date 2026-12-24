@@ -1,6 +1,6 @@
 WAILS ?= wails
 
-.PHONY: launch dev build appimage deb rpm windows agent test test-go test-frontend generate
+.PHONY: launch dev build appimage deb rpm windows agent test test-go test-frontend test-mcp generate
 
 launch:
 	./start-power-mine.sh
@@ -26,7 +26,10 @@ windows:
 agent:
 	./scripts/build-agent.sh
 
-test: test-go test-frontend
+test: test-go test-frontend test-mcp
+
+test-mcp:
+	python3 -m unittest discover -s tools/codex
 
 test-go:
 	go test ./...

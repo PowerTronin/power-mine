@@ -472,3 +472,36 @@ func writeZip(path string, name string, data []byte) error {
 	}
 	return writer.Close()
 }
+
+func TestLocalJoinArgs(t *testing.T) {
+	for _, version := range []string{"1.20", "1.20.1", "1.21.5", "26.3"} {
+		args, err := LocalJoinArgs(version, 25572)
+		if err != nil || strings.Join(args, " ") != "--quickPlayMultiplayer 127.0.0.1:25572" {
+			t.Fatalf("%s: %v %v", version, args, err)
+		}
+	}
+	if _, err := LocalJoinArgs("1.19.4", 25565); err == nil {
+		t.Fatal("legacy version accepted")
+	}
+}
+
+func TestPlayersDoNotReplaceEachOthersNatives(t *testing.T) {
+	s := NewService(t.TempDir())
+	version := versionMetadata{ID: "1.20.1"}
+	first, err := s.prepareNatives(context.Background(), version, "a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(first, "in-use")
+	if err := os.WriteFile(file, nil, 0644); err != nil {
+		t.Fatal(err)
+	}
+	for _, instance := range []string{"b", ""} {
+		if _, err := s.prepareNatives(context.Background(), version, instance); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := os.Stat(file); err != nil {
+		t.Fatal(err)
+	}
+}

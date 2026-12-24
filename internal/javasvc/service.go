@@ -208,11 +208,17 @@ func (s *Service) InstalledTemurin(ctx context.Context, version int) (string, bo
 }
 
 func normalizeJavaOutput(output []byte) string {
-	lines := bytes.Split(bytes.TrimSpace(output), []byte{'\n'})
-	if len(lines) == 0 || len(lines[0]) == 0 {
-		return ""
+	for _, line := range bytes.Split(output, []byte{'\n'}) {
+		text := strings.TrimSpace(string(line))
+		// The JVM prints these environment overrides before the version.
+		if text == "" || strings.HasPrefix(text, "Picked up JAVA_TOOL_OPTIONS:") ||
+			strings.HasPrefix(text, "Picked up _JAVA_OPTIONS:") ||
+			strings.HasPrefix(text, "NOTE: Picked up JDK_JAVA_OPTIONS:") {
+			continue
+		}
+		return text
 	}
-	return strings.TrimSpace(string(lines[0]))
+	return ""
 }
 
 func parseJavaVersion(output string) string {

@@ -1130,6 +1130,29 @@ export namespace domain {
 	    }
 	}
 
+	export class PlayerSession {
+	    id: string;
+	    profileId: string;
+	    serverId: string;
+	    name: string;
+	    agentPort: number;
+	    status: string;
+
+	    static createFrom(source: any = {}) {
+	        return new PlayerSession(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.profileId = source["profileId"];
+	        this.serverId = source["serverId"];
+	        this.name = source["name"];
+	        this.agentPort = source["agentPort"];
+	        this.status = source["status"];
+	    }
+	}
+
 	export class ProfileInput {
 	    name: string;
 	    minecraftVersion: string;

@@ -4,6 +4,22 @@ Power Mine is a Go + Wails desktop launcher for Minecraft Java Edition.
 
 The current preview targets desktop Linux, Windows, and macOS with local profile management, offline player mode, Java runtime setup, Minecraft installation and launch, Modrinth browsing, local mod management, logs, and Modrinth `.mrpack` import/export.
 
+## Local multiplayer
+
+On **Home → Local multiplayer**, choose an installed client profile and a local
+server with the same Minecraft version (Quick Play requires 1.20 or newer).
+Use **Start server**, enter an offline name, then click **Join server**.
+Repeat with another name to run multiple clients from one profile. Each client
+uses the profile's own memory limit. **Stop** closes only that player's process.
+The running indicator tracks the Java process. Check the server terminal for
+confirmed joins and disconnects. Use an offline server only on a trusted network.
+
+Each player has a persistent game folder under
+`players/<profile-id>/<offline-uuid>` in the launcher data directory. Power Mine
+copies the profile's mods on first use and leaves existing player folders alone.
+Player launches do not change the default account. Each row shows the port
+assigned to the optional Fabric agent. A port assignment does not install the mod.
+
 ## Releases
 
 Preview builds are published on GitHub Releases.

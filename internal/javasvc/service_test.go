@@ -21,6 +21,16 @@ func TestParseJavaVersion(t *testing.T) {
 	}
 }
 
+func TestJavaVersionWithEnvironmentOptions(t *testing.T) {
+	output := []byte("NOTE: Picked up JDK_JAVA_OPTIONS: -Xms64m\r\n" +
+		"Picked up JAVA_TOOL_OPTIONS: -XX:ActiveProcessorCount=4\r\n" +
+		"Picked up _JAVA_OPTIONS: -Xmx1g\r\n" +
+		"openjdk version \"17.0.20.1\" 2026-08-18\r\n")
+	if got := parseJavaVersion(normalizeJavaOutput(output)); got != "17.0.20.1" {
+		t.Fatalf("unexpected Java version %q", got)
+	}
+}
+
 func TestMajorVersion(t *testing.T) {
 	tests := map[string]int{
 		"1.8.0_482":       8,

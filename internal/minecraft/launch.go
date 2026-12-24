@@ -17,10 +17,11 @@ import (
 )
 
 type LaunchOptions struct {
-	JavaPath      string
-	Memory        domain.MemorySettings
-	Account       domain.AccountConfig
-	ExtraGameArgs []string
+	JavaPath       string
+	Memory         domain.MemorySettings
+	Account        domain.AccountConfig
+	ExtraGameArgs  []string
+	NativeInstance string
 }
 
 type LaunchCommand struct {
@@ -58,7 +59,7 @@ func (s *Service) BuildLaunchCommand(ctx context.Context, profile domain.Profile
 		return LaunchCommand{}, err
 	}
 
-	nativesDir, err := s.prepareNatives(ctx, version)
+	nativesDir, err := s.prepareNatives(ctx, version, options.NativeInstance)
 	if err != nil {
 		return LaunchCommand{}, err
 	}
@@ -126,7 +127,7 @@ func (s *Service) loadInstalledVersion(versionID string) (versionMetadata, error
 	return version, nil
 }
 
-func (s *Service) prepareNatives(ctx context.Context, version versionMetadata) (string, error) {
+func (s *Service) prepareNatives(ctx context.Context, version versionMetadata, instance string) (string, error) {
 	select {
 	case <-ctx.Done():
 		return "", ctx.Err()
@@ -134,6 +135,12 @@ func (s *Service) prepareNatives(ctx context.Context, version versionMetadata) (
 	}
 
 	nativesDir := filepath.Join(s.minecraftDir(), "natives", version.ID+"-"+runtime.GOOS+"-"+runtime.GOARCH)
+	if instance != "" {
+		if !filepath.IsLocal(instance) || filepath.Base(instance) != instance || instance == "." {
+			return "", errors.New("invalid native instance")
+		}
+		nativesDir += "-" + instance
+	}
 	if err := os.RemoveAll(nativesDir); err != nil {
 		return "", err
 	}
@@ -392,4 +399,12 @@ func nativeExcluded(path string, excludes []string) bool {
 		}
 	}
 	return false
+}
+
+func LocalJoinArgs(version string, port int) ([]string, error) {
+	major, minor, _, ok := parseReleaseVersion(version)
+	if !ok || (major < 26 && (major != 1 || minor < 20)) {
+		return nil, fmt.Errorf("multiplayer Quick Play requires Minecraft 1.20 or newer")
+	}
+	return []string{"--quickPlayMultiplayer", fmt.Sprintf("127.0.0.1:%d", port)}, nil
 }

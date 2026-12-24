@@ -8,6 +8,7 @@ it on a developer machine without installing a separate package first.
 from __future__ import annotations
 
 import argparse
+import atexit
 import gzip
 import hashlib
 import io
@@ -39,6 +40,7 @@ DEFAULT_AGENT_PORT = 39276
 AGENT_MOD_FILE_NAME = "power-mine-agent.jar"
 PROFILE_PROVIDED_MOD_IDS = {"minecraft", "java", "fabricloader", "quilt_loader"}
 LATEST_RUN_LOG_SLOP_SECONDS = 8
+_LOCAL_SERVER_MANAGERS: dict[str, subprocess.Popen[str]] = {}
 
 
 @dataclass
@@ -1225,7 +1227,14 @@ def pkg_config_exists(package: str) -> bool:
     )
 
 
-def run_power_mine_headless_args(ctx: DiagnosticContext, command: str, args: list[str]) -> dict[str, Any]:
+def run_power_mine_headless_args(
+    ctx: DiagnosticContext, command: str, args: list[str], *, agent_port: int | None = None,
+) -> dict[str, Any]:
+    env = None
+    if agent_port is not None:
+        if type(agent_port) is not int or not 1 <= agent_port <= 65535:
+            raise ValueError("agent_port must be an integer between 1 and 65535")
+        env = {**os.environ, "POWER_MINE_AGENT_PORT": str(agent_port)}
     repo = repo_root()
     invocation = find_power_mine_binary() + [
         "headless",
@@ -1236,6 +1245,7 @@ def run_power_mine_headless_args(ctx: DiagnosticContext, command: str, args: lis
     ]
     completed = subprocess.run(
         invocation,
+        env=env,
         cwd=repo,
         text=True,
         stdout=subprocess.PIPE,
@@ -1252,6 +1262,51 @@ def run_power_mine_headless_args(ctx: DiagnosticContext, command: str, args: lis
     if completed.returncode != 0 and not payload.get("error"):
         payload["error"] = completed.stderr.strip() or f"headless command failed: {command}"
     return payload
+
+
+def local_server_manager_request(ctx: DiagnosticContext, request: dict[str, Any]) -> dict[str, Any]:
+    key = str(ctx.data_dir.resolve())
+    process = _LOCAL_SERVER_MANAGERS.get(key)
+    if process is None or process.poll() is not None:
+        process = subprocess.Popen(
+            find_power_mine_binary() + ["headless", "local-server-manager", "--data-dir", key],
+            cwd=repo_root(),
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            text=True,
+            bufsize=1,
+        )
+        _LOCAL_SERVER_MANAGERS[key] = process
+    if process.stdin is None or process.stdout is None:
+        raise RuntimeError("failed to initialize local server manager pipes")
+    process.stdin.write(json.dumps(request) + "\n")
+    process.stdin.flush()
+    line = process.stdout.readline()
+    if not line:
+        raise RuntimeError("local server manager exited without a response")
+    response = json.loads(line)
+    if not response.get("ok"):
+        raise RuntimeError(response.get("error", "local server manager operation failed"))
+    if request.get("operation") == "shutdown":
+        process.wait(timeout=20)
+        _LOCAL_SERVER_MANAGERS.pop(key, None)
+    return response.get("data", {})
+
+
+def stop_local_server_managers() -> None:
+    for process in list(_LOCAL_SERVER_MANAGERS.values()):
+        if process.poll() is None and process.stdin is not None:
+            try:
+                process.stdin.write('{"operation":"shutdown"}\n')
+                process.stdin.flush()
+                process.wait(timeout=20)
+            except (BrokenPipeError, OSError, subprocess.TimeoutExpired):
+                process.terminate()
+    _LOCAL_SERVER_MANAGERS.clear()
+
+
+atexit.register(stop_local_server_managers)
 
 
 def create_profile(
@@ -1295,12 +1350,28 @@ def run_power_mine_headless(ctx: DiagnosticContext, command: str, profile_id: st
     return run_power_mine_headless_args(ctx, command, ["--profile-id", profile["id"]])
 
 
-def launch_profile(ctx: DiagnosticContext, profile_id: str | None, quick_play_singleplayer: str | None = None) -> dict[str, Any]:
+def launch_profile(
+    ctx: DiagnosticContext,
+    profile_id: str | None,
+    quick_play_singleplayer: str | None = None,
+    quick_play_multiplayer: str | None = None,
+    offline_name: str | None = None,
+    game_dir: str | None = None,
+    agent_port: int | None = None,
+) -> dict[str, Any]:
+    if quick_play_singleplayer and quick_play_multiplayer:
+        raise ValueError("Choose either singleplayer or multiplayer Quick Play")
     profile = find_profile(ctx, profile_id)
     args = ["--profile-id", profile["id"]]
     if quick_play_singleplayer:
         args.extend(["--quick-play-singleplayer", quick_play_singleplayer])
-    return run_power_mine_headless_args(ctx, "launch-profile", args)
+    if quick_play_multiplayer:
+        args.extend(["--quick-play-multiplayer", quick_play_multiplayer])
+    if offline_name:
+        args.extend(["--offline-name", offline_name])
+    if game_dir:
+        args.extend(["--game-dir", game_dir])
+    return run_power_mine_headless_args(ctx, "launch-profile", args, agent_port=agent_port)
 
 
 def build_agent_mod() -> dict[str, Any]:
@@ -1507,6 +1578,14 @@ def recipe_status(data: dict[str, Any]) -> str:
     return "ok"
 
 
+def agent_state(port: int, token: str | None, wait_seconds: int = 0) -> dict[str, Any]:
+    if wait_seconds < 0:
+        raise ValueError("wait_seconds must be non-negative")
+    if wait_seconds:
+        return wait_agent_loaded(port, token, timeout_seconds=wait_seconds)
+    return agent_http_request("/state", port=port, token=token)
+
+
 def wait_agent_loaded(
     port: int = DEFAULT_AGENT_PORT,
     token: str | None = None,
@@ -1525,6 +1604,15 @@ def wait_agent_loaded(
         if http_step_status(health) == "ok":
             state = agent_http_request("/state", port=port, token=token)
             last_state = state
+            if http_step_status(state) == "ok" and state.get("disconnectMessage"):
+                return {
+                    "ok": False,
+                    "status": "disconnected",
+                    "error": state["disconnectMessage"],
+                    "elapsedSeconds": round(time.time() - started_at, 3),
+                    "health": health,
+                    "state": state,
+                }
             if http_step_status(state) == "ok" and state.get("loaded") is True:
                 return {
                     "ok": True,
@@ -1665,7 +1753,7 @@ def agent_smoke_test(
 
     if launch:
         try:
-            launch_data = launch_profile(ctx, profile["id"] if profile else profile_id, quick_play_singleplayer)
+            launch_data = launch_profile(ctx, profile["id"] if profile else profile_id, quick_play_singleplayer, agent_port=port)
             add_smoke_step(report, "launch_profile", "ok" if launch_data.get("ok") is not False and not launch_data.get("error") else "error", launch_data)
             if report["steps"][-1]["status"] == "error":
                 return finalize_smoke_report(report)
@@ -2585,6 +2673,30 @@ TOOLS = [
                 "profile_id": {"type": "string", "description": "Profile id. Defaults to the selected profile."},
                 "data_dir": {"type": "string", "description": "Optional Power Mine data directory."},
                 "quick_play_singleplayer": {"type": "string", "description": "Optional existing singleplayer world name to open via Minecraft Quick Play."},
+                "quick_play_multiplayer": {"type": "string", "description": "Optional multiplayer server address to open via Minecraft Quick Play."},
+                "offline_name": {"type": "string", "description": "Optional offline player name override. Use a different name for a second local client."},
+                "game_dir": {"type": "string", "description": "Optional separate game directory; use a unique directory for each concurrent client."},
+                "agent_port": {"type": "integer", "minimum": 1, "maximum": 65535, "description": "Local HTTP port for this client's installed Fabric agent. Use a distinct port per client."},
+            },
+        },
+    },
+    {
+        "name": "local_server",
+        "description": "List, create, install, start, or stop a managed offline-mode local Minecraft server. Creating a server with eula_accepted=true confirms acceptance of Mojang's Minecraft EULA.",
+        "inputSchema": {
+            "type": "object",
+            "required": ["operation"],
+            "properties": {
+                "operation": {"type": "string", "enum": ["list", "create", "install", "start", "stop", "shutdown_manager"]},
+                "data_dir": {"type": "string", "description": "Optional Power Mine data directory."},
+                "id": {"type": "string", "description": "Managed local server id, required for install/start/stop."},
+                "name": {"type": "string", "description": "Server name, required for create."},
+                "minecraft_version": {"type": "string", "description": "Vanilla Minecraft server version, required for create."},
+                "server_dir": {"type": "string", "description": "Optional server data directory."},
+                "port": {"type": "integer", "description": "Server TCP port (default 25565).", "default": 25565},
+                "min_memory": {"type": "integer", "description": "Minimum Java heap in MB.", "default": 1024},
+                "max_memory": {"type": "integer", "description": "Maximum Java heap in MB.", "default": 4096},
+                "eula_accepted": {"type": "boolean", "description": "Must be true to confirm EULA acceptance and start the server.", "default": False},
             },
         },
     },
@@ -2647,6 +2759,19 @@ TOOLS = [
         },
     },
     {
+        "name": "agent_open_world_to_lan",
+        "description": "Open the loaded integrated singleplayer world to LAN and return its port for a second local client.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "port": {"type": "integer", "description": "LAN port; 0 selects a random available port.", "default": 0},
+                "allow_commands": {"type": "boolean", "description": "Allow commands in the shared world.", "default": False},
+                "agent_port": {"type": "integer", "description": "Agent localhost port.", "default": DEFAULT_AGENT_PORT},
+                "token": {"type": "string", "description": "Optional agent bearer token."},
+            },
+        },
+    },
+    {
         "name": "agent_health",
         "description": "Check the Power Mine in-game agent HTTP server.",
         "inputSchema": {
@@ -2659,11 +2784,12 @@ TOOLS = [
     },
     {
         "name": "agent_state",
-        "description": "Read loaded-world, player, crosshair target, and inventory summary from the in-game agent.",
+        "description": "Read world state, player names, LAN host port and online mode, or the disconnect screen message when available.",
         "inputSchema": {
             "type": "object",
             "properties": {
                 "port": {"type": "integer", "description": "Agent localhost port.", "default": DEFAULT_AGENT_PORT},
+                "wait_seconds": {"type": "integer", "minimum": 0, "default": 0, "description": "If positive, wait for a loaded world or disconnect screen and return status and state."},
                 "token": {"type": "string", "description": "Optional agent bearer token."},
             },
         },
@@ -2920,7 +3046,35 @@ def call_tool(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
     elif name == "repair_profile":
         data = run_power_mine_headless(ctx, "repair-profile", arguments.get("profile_id"))
     elif name == "launch_profile":
-        data = launch_profile(ctx, arguments.get("profile_id"), arguments.get("quick_play_singleplayer"))
+        data = launch_profile(
+            ctx,
+            arguments.get("profile_id"),
+            arguments.get("quick_play_singleplayer"),
+            arguments.get("quick_play_multiplayer"),
+            arguments.get("offline_name"),
+            arguments.get("game_dir"),
+            arguments.get("agent_port"),
+        )
+    elif name == "local_server":
+        operation = arguments["operation"]
+        request: dict[str, Any] = {"operation": "shutdown" if operation == "shutdown_manager" else operation}
+        if operation == "create":
+            if not arguments.get("eula_accepted", False):
+                raise ValueError("set eula_accepted=true only after accepting the Minecraft EULA")
+            request["input"] = {
+                "name": arguments.get("name", ""),
+                "minecraftVersion": arguments.get("minecraft_version", ""),
+                "serverDir": arguments.get("server_dir", ""),
+                "port": int(arguments.get("port", 25565)),
+                "memory": {
+                    "minMB": int(arguments.get("min_memory", 1024)),
+                    "maxMB": int(arguments.get("max_memory", 4096)),
+                },
+                "eulaAccepted": True,
+            }
+        elif operation in {"install", "start", "stop"}:
+            request["id"] = arguments.get("id", "")
+        data = local_server_manager_request(ctx, request)
     elif name == "agent_smoke_test":
         data = agent_smoke_test(
             ctx,
@@ -2967,10 +3121,21 @@ def call_tool(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
                 "replace": bool(arguments.get("replace", True)),
             },
         )
+    elif name == "agent_open_world_to_lan":
+        data = agent_http_request(
+            "/server/open-to-lan",
+            method="POST",
+            port=int(arguments.get("agent_port", DEFAULT_AGENT_PORT)),
+            token=arguments.get("token"),
+            body={
+                "port": int(arguments.get("port", 0)),
+                "allowCommands": bool(arguments.get("allow_commands", False)),
+            },
+        )
     elif name == "agent_health":
         data = agent_http_request("/health", port=int(arguments.get("port", DEFAULT_AGENT_PORT)), token=arguments.get("token"))
     elif name == "agent_state":
-        data = agent_http_request("/state", port=int(arguments.get("port", DEFAULT_AGENT_PORT)), token=arguments.get("token"))
+        data = agent_state(int(arguments.get("port", DEFAULT_AGENT_PORT)), arguments.get("token"), int(arguments.get("wait_seconds", 0)))
     elif name == "agent_inventory":
         data = agent_http_request("/inventory", port=int(arguments.get("port", DEFAULT_AGENT_PORT)), token=arguments.get("token"))
     elif name == "agent_held_item_render":
@@ -3188,7 +3353,12 @@ def main(argv: list[str] | None = None) -> int:
 
     launch_profile_parser = subparsers.add_parser("launch-profile", help="Launch a profile via headless launcher")
     launch_profile_parser.add_argument("profile_id", nargs="?", help="Profile id; defaults to selected profile")
-    launch_profile_parser.add_argument("--quick-play-singleplayer", help="Existing singleplayer world name to open via Minecraft Quick Play")
+    quick_play = launch_profile_parser.add_mutually_exclusive_group()
+    quick_play.add_argument("--quick-play-singleplayer", help="Existing singleplayer world name to open via Minecraft Quick Play")
+    quick_play.add_argument("--quick-play-multiplayer", help="Server address (host:port) to join via Quick Play")
+    launch_profile_parser.add_argument("--offline-name", help="Offline player name for this launch")
+    launch_profile_parser.add_argument("--game-dir", help="Separate game directory with its own mods and saves")
+    launch_profile_parser.add_argument("--agent-port", type=int, help="Local HTTP port for this client's installed Fabric agent")
 
     agent_parent = argparse.ArgumentParser(add_help=False)
     agent_parent.add_argument("--port", type=int, default=DEFAULT_AGENT_PORT)
@@ -3226,7 +3396,8 @@ def main(argv: list[str] | None = None) -> int:
     smoke_parser.add_argument("--no-logs", action="store_true", help="Skip latest-run log analysis after runtime checks")
 
     subparsers.add_parser("agent-health", parents=[agent_parent], help="Check the running in-game agent")
-    subparsers.add_parser("agent-state", parents=[agent_parent], help="Read player/world state from the running agent")
+    state_parser = subparsers.add_parser("agent-state", parents=[agent_parent], help="Read player/world state from the running agent")
+    state_parser.add_argument("--wait-seconds", type=int, default=0, help="Wait for a loaded world or disconnect screen")
     subparsers.add_parser("agent-inventory", parents=[agent_parent], help="Read inventory from the running agent")
 
     give_parser = subparsers.add_parser("agent-give-item", parents=[agent_parent], help="Put an item stack into an inventory slot")
@@ -3337,7 +3508,10 @@ def main(argv: list[str] | None = None) -> int:
         elif args.command == "repair-profile":
             output = run_power_mine_headless(ctx, "repair-profile", args.profile_id)
         elif args.command == "launch-profile":
-            output = launch_profile(ctx, args.profile_id, args.quick_play_singleplayer)
+            output = launch_profile(
+                ctx, args.profile_id, args.quick_play_singleplayer, args.quick_play_multiplayer,
+                args.offline_name, args.game_dir, args.agent_port,
+            )
         elif args.command == "agent-smoke-test":
             if args.recipe_items is None:
                 recipe_items = None
@@ -3379,7 +3553,7 @@ def main(argv: list[str] | None = None) -> int:
         elif args.command == "agent-health":
             output = agent_http_request("/health", port=args.port, token=args.token)
         elif args.command == "agent-state":
-            output = agent_http_request("/state", port=args.port, token=args.token)
+            output = agent_state(args.port, args.token, args.wait_seconds)
         elif args.command == "agent-inventory":
             output = agent_http_request("/inventory", port=args.port, token=args.token)
         elif args.command == "agent-give-item":

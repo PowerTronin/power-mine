@@ -21,6 +21,9 @@ import {
     InstallModrinthModFiles,
     InstallModrinthModVersionFiles,
     InstallProfile,
+    LaunchPlayer,
+    ListPlayers,
+    StopPlayer,
     LaunchProfile,
     ListInstalledModrinthProjects,
     ListModrinthProjectVersions,
@@ -147,6 +150,7 @@ type LauncherLog = {
 };
 
 type LaunchEvent = {
+    playerName?: string;
     profileId: string;
     status: 'starting' | 'running' | 'stopped' | 'failed';
     stream?: string;
@@ -443,7 +447,7 @@ function App() {
             if (!event?.profileId) {
                 return;
             }
-            if (!event.stream) {
+            if (!event.stream && !event.playerName) {
                 setLaunchStates((current) => ({
                     ...current,
                     [event.profileId]: {
@@ -458,7 +462,7 @@ function App() {
             }
             appendLog({
                 level: event.status === 'failed' ? 'error' : event.status === 'stopped' ? 'success' : 'info',
-                source: event.stream ? `Game ${event.stream}` : 'Launch',
+                source: event.playerName ? `Player ${event.playerName}` : event.stream ? `Game ${event.stream}` : 'Launch',
                 message: event.exitCode !== undefined ? `${event.message} (exit ${event.exitCode})` : event.message,
                 profileId: event.profileId,
             });
@@ -3146,6 +3150,121 @@ function VersionPicker({
     );
 }
 
+function LocalPlayersPanel({
+    players, profiles, profile, servers, server, run, startReason, playReason, defaultName,
+    onProfile, onServer, onStart, onLogs
+}: {
+    players: domain.PlayerSession[];
+    profiles: domain.Profile[];
+    profile?: domain.Profile;
+    servers: domain.LocalServer[];
+    server?: domain.LocalServer;
+    run?: LocalServerRunState;
+    startReason: string | null;
+    playReason: string | null;
+    defaultName: string;
+    onProfile: (id: string) => void;
+    onServer: (id: string) => void;
+    onStart: (id: string) => void;
+    onLogs: () => void;
+}) {
+    const [draft, setDraft] = useState<string | null>(null);
+    const [busy, setBusy] = useState('');
+    const [error, setError] = useState('');
+    const taken = (value: string) => players.some(player => player.name.toLowerCase() === value.toLowerCase());
+    let suggestion = defaultName || 'Player';
+    for (let i = 2; taken(suggestion); i++) suggestion = 'Player' + i;
+    const name = draft ?? suggestion;
+    const running = run?.status === 'running';
+    const [major, minor] = (profile?.minecraftVersion ?? '').split('.').map(part => parseInt(part, 10));
+    const quickPlay = (major === 1 && minor >= 20) || major >= 26;
+    const reason = !server ? 'Create a local server below.' :
+        !running ? startReason || 'Start the server before joining.' :
+        !profile ? 'Create a client profile.' :
+        profile.minecraftVersion !== server.minecraftVersion ? 'Choose a client for Minecraft ' + server.minecraftVersion + '.' :
+        !quickPlay ? 'Quick Play requires Minecraft 1.20 or newer.' :
+        playReason || (!/^[A-Za-z0-9_]{3,16}$/.test(name.trim()) ? 'Use 3–16 letters, numbers or underscores.' :
+            taken(name.trim()) ? 'This player is already running.' : '');
+
+    async function perform(key: string, action: () => Promise<void>) {
+        setBusy(key);
+        setError('');
+        try {
+            await action();
+            if (key === 'join') setDraft(null);
+        } catch (err) {
+            setError(errorText(err));
+        } finally {
+            setBusy('');
+        }
+    }
+
+    return (
+        <section className="dashboard-panel player-panel">
+            <div className="panel-heading">
+                <div>
+                    <p className="eyebrow">Local multiplayer</p>
+                    <h2>Players</h2>
+                </div>
+                <button className="small" type="button" onClick={onLogs}>View logs</button>
+            </div>
+            <form className="player-controls" onSubmit={event => {
+                event.preventDefault();
+                if (server && profile && !reason && !busy) {
+                    void perform('join', () => LaunchPlayer(profile.id, server.id, name.trim()));
+                }
+            }}>
+                <label>Local server
+                    <select value={server?.id ?? ''} disabled={!servers.length} onChange={event => {
+                        setError('');
+                        onServer(event.target.value);
+                    }}>
+                        {!servers.length && <option value="">No servers</option>}
+                        {servers.map(item => <option key={item.id} value={item.id}>{item.name} · {item.minecraftVersion} :{item.port}</option>)}
+                    </select>
+                </label>
+                <label>Client profile
+                    <select value={profile?.id ?? ''} disabled={!profiles.length} onChange={event => {
+                        setError('');
+                        onProfile(event.target.value);
+                    }}>
+                        {!profiles.length && <option value="">No profiles</option>}
+                        {profiles.map(item => <option key={item.id} value={item.id}>{item.name} · {item.minecraftVersion} {item.loader.type}</option>)}
+                    </select>
+                </label>
+                <label>Offline name
+                    <input value={name} maxLength={16} disabled={!!busy} spellCheck={false}
+                        onChange={event => { setDraft(event.target.value); setError(''); }}/>
+                </label>
+                {server && !running ? (
+                    <button key="start-server" className="primary" type="button" disabled={!!startReason}
+                        onClick={() => onStart(server.id)}>{run?.status === 'starting' ? 'Starting…' : 'Start server'}</button>
+                ) : (
+                    <button key="join-server" className="primary" type="submit" disabled={!!busy || !!reason}>
+                        {busy === 'join' ? 'Launching…' : 'Join server'}
+                    </button>
+                )}
+            </form>
+            <p className="player-note" role="status">{busy === 'join' ? 'Waiting for the local server and starting Minecraft…' :
+                reason || 'Each player gets a separate folder. Profile mods are copied on first launch.'}</p>
+            {error && <p className="player-error" role="alert">{error}</p>}
+            {players.map(player => (
+                <div className="player-row" key={player.id}>
+                    <div>
+                        <strong>{player.name}</strong>
+                        <small>{profiles.find(item => item.id === player.profileId)?.name ?? 'Removed profile'} → {servers.find(item => item.id === player.serverId)?.name ?? 'Removed server'}</small>
+                    </div>
+                    <span>{player.status === 'starting' ? 'Starting' : 'Running'} · Agent port {player.agentPort}</span>
+                    <button type="button" className="small danger" disabled={!!busy || player.status !== 'running'}
+                        aria-label={'Stop ' + player.name} onClick={() => void perform(player.id, () => StopPlayer(player.id))}>
+                        {busy === player.id ? 'Stopping…' : 'Stop'}
+                    </button>
+                </div>
+            ))}
+        </section>
+    );
+}
+
 function HomePanel({
     profiles,
     selectedProfile,
@@ -3225,6 +3344,28 @@ function HomePanel({
     onOpenProfileSettings: (profile: domain.Profile) => void;
     onOpenLogs: () => void;
 }) {
+    const [players, setPlayers] = useState<domain.PlayerSession[]>([]);
+    const [playerError, setPlayerError] = useState('');
+    useEffect(() => {
+        let request = 0;
+        async function refresh() {
+            const id = ++request;
+            try {
+                const sessions = await ListPlayers();
+                if (id === request) {
+                    setPlayers(sessions ?? []);
+                    setPlayerError('');
+                }
+            } catch (err) {
+                if (id === request) setPlayerError(errorText(err));
+            }
+        }
+        const unsubscribe = EventsOn('launch:event', (event: LaunchEvent) => {
+            if (event?.playerName && !event.stream) void refresh();
+        });
+        void refresh();
+        return () => { request++; unsubscribe(); };
+    }, []);
     const selectedProgress = selectedProfile ? installProgress[selectedProfile.id] : undefined;
     const selectedLaunch = selectedProfile ? launchStates[selectedProfile.id] : undefined;
     const selectedJavaRuntime = selectedProfile ? profileJavaRuntimes[selectedProfile.id] : undefined;
@@ -3304,11 +3445,24 @@ function HomePanel({
                 </div>
             </div>
 
+            {playerError && <p role="alert">{playerError}</p>}
+            <LocalPlayersPanel
+                players={players} profiles={profiles} profile={selectedProfile}
+                servers={localServers} server={selectedLocalServer}
+                run={selectedLocalServer && localServerRunStates[selectedLocalServer.id]}
+                startReason={selectedLocalServer ? localServerStartDisabledReason(selectedLocalServer,
+                    localServerProgress[selectedLocalServer.id], localServerRunStates[selectedLocalServer.id]) : null}
+                playReason={playDisabledReason(selectedProfile, undefined, selectedJavaRuntime)}
+                defaultName={account.offlineName}
+                onProfile={onSelectProfile} onServer={onSelectLocalServer}
+                onStart={onStartLocalServer} onLogs={onOpenLogs}
+            />
+
             <div className="stats-row home-stats">
                 <StatusTile label="Profiles" value={profiles.length.toString()}/>
                 <StatusTile label="Installed" value={`${installedCount}/${profiles.length}`}/>
                 <StatusTile label="Ready to play" value={readyCount.toString()}/>
-                <StatusTile label="Running" value={(runningCount + runningServerCount).toString()}/>
+                <StatusTile label="Running" value={(runningCount + runningServerCount + players.length).toString()}/>
                 <StatusTile label="Local servers" value={`${installedServerCount}/${localServers.length}`}/>
                 <StatusTile label="Account" value={accountLabel(account)}/>
                 <StatusTile label="Java" value={javaStatusText(javaStatus, javaPath)}/>

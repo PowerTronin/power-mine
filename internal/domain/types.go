@@ -385,13 +385,23 @@ type LaunchState struct {
 	EndedAt   string       `json:"endedAt,omitempty"`
 }
 
-type LaunchEvent struct {
+type PlayerSession struct {
+	ID        string       `json:"id"`
 	ProfileID string       `json:"profileId"`
+	ServerID  string       `json:"serverId"`
+	Name      string       `json:"name"`
+	AgentPort int          `json:"agentPort"`
 	Status    LaunchStatus `json:"status"`
-	Stream    string       `json:"stream,omitempty"`
-	Message   string       `json:"message"`
-	ExitCode  int          `json:"exitCode,omitempty"`
-	Time      string       `json:"time"`
+}
+
+type LaunchEvent struct {
+	PlayerName string       `json:"playerName,omitempty"`
+	ProfileID  string       `json:"profileId"`
+	Status     LaunchStatus `json:"status"`
+	Stream     string       `json:"stream,omitempty"`
+	Message    string       `json:"message"`
+	ExitCode   int          `json:"exitCode,omitempty"`
+	Time       string       `json:"time"`
 }
 
 type LocalServer struct {

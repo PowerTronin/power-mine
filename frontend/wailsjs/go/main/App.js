@@ -90,6 +90,10 @@ export function InstallProfile(arg1) {
   return window['go']['main']['App']['InstallProfile'](arg1);
 }
 
+export function LaunchPlayer(arg1, arg2, arg3) {
+  return window['go']['main']['App']['LaunchPlayer'](arg1, arg2, arg3);
+}
+
 export function LaunchProfile(arg1) {
   return window['go']['main']['App']['LaunchProfile'](arg1);
 }
@@ -124,6 +128,10 @@ export function ListModrinthUpdates(arg1) {
 
 export function ListNeoForgeLoaderVersions() {
   return window['go']['main']['App']['ListNeoForgeLoaderVersions']();
+}
+
+export function ListPlayers() {
+  return window['go']['main']['App']['ListPlayers']();
 }
 
 export function ListProfileGameLogs(arg1) {
@@ -236,6 +244,10 @@ export function StartLocalServer(arg1) {
 
 export function StopLocalServer(arg1) {
   return window['go']['main']['App']['StopLocalServer'](arg1);
+}
+
+export function StopPlayer(arg1) {
+  return window['go']['main']['App']['StopPlayer'](arg1);
 }
 
 export function SyncDetachedLogsWindow(arg1) {

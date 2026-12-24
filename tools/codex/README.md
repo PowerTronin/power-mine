@@ -93,13 +93,42 @@ Then install it into a profile:
 python3 tools/codex/power_mine_mcp.py --pretty install-agent --profile-id <profile-id>
 ```
 
-After launching the profile and loading a singleplayer world, the agent listens on `127.0.0.1:39276`.
+The agent starts with the Fabric client and listens on `127.0.0.1:39276`, including at the title screen.
 Set `POWER_MINE_AGENT_PORT` or JVM property `power.mine.agent.port` to change the port. Set
 `POWER_MINE_AGENT_TOKEN` or JVM property `power.mine.agent.token` to require `Authorization: Bearer <token>`.
 
 Block placement and breaking are deliberately limited to integrated singleplayer worlds. The launcher can pass
 `--quick-play-singleplayer` for an existing world, but the current MVP does not create a new world or drive the
 title-screen UI yet; it acts once a world is loaded.
+
+## Two local clients
+
+For two offline players, start an installed local server from the launcher or use the MCP
+`local_server` tool with `operation=start` and the server ID. Keep the manager running.
+Use a private test network for an offline server. Replace the address below if the server
+uses a different port.
+
+Use two separate Fabric 1.20.1 game directories with the updated Power Mine agent in
+each `mods` folder. A `--game-dir` override does not copy mods from the profile.
+The following example uses the selected profile and a prepared guest directory.
+
+```bash
+python3 tools/codex/power_mine_mcp.py launch-profile --offline-name Player --agent-port 39276 --quick-play-multiplayer 127.0.0.1:25565
+python3 tools/codex/power_mine_mcp.py agent-state --port 39276 --wait-seconds 90
+python3 tools/codex/power_mine_mcp.py launch-profile --offline-name PowerMineGuest2 --game-dir "$HOME/PowerMineGuest" --agent-port 39277 --quick-play-multiplayer 127.0.0.1:25565
+python3 tools/codex/power_mine_mcp.py agent-state --port 39277 --wait-seconds 90
+python3 tools/codex/power_mine_mcp.py agent-state --port 39276
+```
+
+In MCP, pass `agent_port` to `launch_profile` and the matching `port` to `agent_state`.
+Without a wait, `agent_state` returns the current snapshot. With a positive `wait_seconds`
+it reports `loaded`, `disconnected`, or `timeout`. Check `playerNames` on both clients
+after joining. On a disconnect screen, `disconnectMessage` includes the displayed reason.
+
+Sharing a singleplayer world with `agent_open_world_to_lan` exposes the world to the LAN.
+Its `agent_port` selects the host agent and `port` selects the game port (0 picks a port).
+The result includes the chosen port and `onlineMode`. When online mode is enabled, a
+different offline name alone cannot satisfy session authentication.
 
 ## Local Codex Plugin
 

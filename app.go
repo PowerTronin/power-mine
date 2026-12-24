@@ -40,6 +40,8 @@ type App struct {
 	ctx               context.Context
 	mu                sync.RWMutex
 	launchMu          sync.Mutex
+	dataDir           string
+	players           map[string]domain.PlayerSession
 	settingsService   *settings.Service
 	profileService    *profiles.Service
 	catalogService    *catalog.Service
@@ -92,6 +94,7 @@ type modrinthInstallPlanState struct {
 func NewApp() *App {
 	return &App{
 		running:           make(map[string]*exec.Cmd),
+		players:           make(map[string]domain.PlayerSession),
 		launchDone:        make(map[string]chan struct{}),
 		serverInputs:      make(map[string]io.WriteCloser),
 		stopping:          make(map[string]bool),
@@ -115,6 +118,7 @@ func (a *App) initServices(ctx context.Context, dataDir string) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.ctx = ctx
+	a.dataDir = dataDir
 	a.settingsService = settings.NewService(dataDir)
 	a.profileService = profiles.NewService(dataDir)
 	a.catalogService = catalog.NewService(dataDir)
@@ -2110,19 +2114,25 @@ func (a *App) LaunchProfile(id string) (domain.LaunchState, error) {
 	if err := a.reserveLaunch(id); err != nil {
 		return domain.LaunchState{}, err
 	}
+	return a.launchClient(domain.PlayerSession{ID: id, ProfileID: id})
+}
+
+func (a *App) launchClient(client domain.PlayerSession) (domain.LaunchState, error) {
+	id := client.ProfileID
 	reserved := true
 	defer func() {
 		if reserved {
-			a.releaseLaunch(id)
+			a.releaseLaunch(client.ID)
 		}
 	}()
 
 	prepareTime := time.Now().UTC().Format(time.RFC3339)
 	a.emitLaunchEvent(domain.LaunchEvent{
-		ProfileID: id,
-		Status:    domain.LaunchStarting,
-		Message:   "Preparing Minecraft launch",
-		Time:      prepareTime,
+		PlayerName: client.Name,
+		ProfileID:  id,
+		Status:     domain.LaunchStarting,
+		Message:    "Preparing Minecraft launch",
+		Time:       prepareTime,
 	})
 
 	profile, err := a.profileService.Get(id)
@@ -2152,17 +2162,26 @@ func (a *App) LaunchProfile(id string) (domain.LaunchState, error) {
 		return domain.LaunchState{}, fmt.Errorf("minecraft %s requires Java %d; install Java %d from Library", profile.MinecraftVersion, requiredJava, requiredJava)
 	}
 
-	commandSpec, err := a.minecraftService.BuildLaunchCommand(a.ctx, profile, minecraft.LaunchOptions{
+	options := minecraft.LaunchOptions{
 		JavaPath: javaPath,
 		Memory:   profile.Memory,
 		Account:  currentSettings.Account,
-	})
+	}
+	if client.Name != "" {
+		if err := a.configurePlayer(client, &profile, &options); err != nil {
+			return domain.LaunchState{}, err
+		}
+	}
+	commandSpec, err := a.minecraftService.BuildLaunchCommand(a.ctx, profile, options)
 	if err != nil {
 		return domain.LaunchState{}, err
 	}
 
 	command := exec.CommandContext(a.ctx, commandSpec.JavaPath, commandSpec.Args...)
 	command.Dir = commandSpec.WorkDir
+	if client.Name != "" {
+		command.Env = append(os.Environ(), fmt.Sprintf("POWER_MINE_AGENT_PORT=%d", client.AgentPort))
+	}
 
 	stdout, err := command.StdoutPipe()
 	if err != nil {
@@ -2176,27 +2195,29 @@ func (a *App) LaunchProfile(id string) (domain.LaunchState, error) {
 	startedAt := time.Now().UTC().Format(time.RFC3339)
 	if err := command.Start(); err != nil {
 		a.emitLaunchEvent(domain.LaunchEvent{
-			ProfileID: id,
-			Status:    domain.LaunchFailed,
-			Message:   "Failed to start Java: " + err.Error(),
-			Time:      time.Now().UTC().Format(time.RFC3339),
+			PlayerName: client.Name,
+			ProfileID:  id,
+			Status:     domain.LaunchFailed,
+			Message:    "Failed to start Java: " + err.Error(),
+			Time:       time.Now().UTC().Format(time.RFC3339),
 		})
 		return domain.LaunchState{}, err
 	}
 
-	a.markLaunchRunning(id, command)
+	a.markLaunchRunning(client.ID, command)
 	reserved = false
 
 	a.emitLaunchEvent(domain.LaunchEvent{
-		ProfileID: id,
-		Status:    domain.LaunchRunning,
-		Message:   "Minecraft process started",
-		Time:      startedAt,
+		PlayerName: client.Name,
+		ProfileID:  id,
+		Status:     domain.LaunchRunning,
+		Message:    "Minecraft process started",
+		Time:       startedAt,
 	})
 
-	go a.streamLaunchOutput(id, "stdout", stdout)
-	go a.streamLaunchOutput(id, "stderr", stderr)
-	go a.waitForLaunch(id, command)
+	go a.streamLaunchOutput(client, "stdout", stdout)
+	go a.streamLaunchOutput(client, "stderr", stderr)
+	go a.waitForLaunch(client, command)
 
 	return domain.LaunchState{
 		ProfileID: id,
@@ -2520,6 +2541,10 @@ func (a *App) markLaunchRunning(profileID string, command *exec.Cmd) {
 	a.launchMu.Lock()
 	defer a.launchMu.Unlock()
 	a.running[profileID] = command
+	if client, ok := a.players[profileID]; ok {
+		client.Status = domain.LaunchRunning
+		a.players[profileID] = client
+	}
 }
 
 func (a *App) markLocalServerRunning(profileID string, command *exec.Cmd, stdin io.WriteCloser, done chan struct{}) {
@@ -2577,6 +2602,7 @@ func (a *App) releaseLaunch(profileID string) {
 		_ = input.Close()
 	}
 	delete(a.running, profileID)
+	delete(a.players, profileID)
 	delete(a.launchDone, profileID)
 	delete(a.serverInputs, profileID)
 	delete(a.stopping, profileID)
@@ -2603,25 +2629,27 @@ func (a *App) emitLocalServerProgress(event domain.LocalServerProgress) {
 	wailsruntime.EventsEmit(a.ctx, "server:progress", event)
 }
 
-func (a *App) streamLaunchOutput(profileID string, stream string, reader io.Reader) {
+func (a *App) streamLaunchOutput(client domain.PlayerSession, stream string, reader io.Reader) {
 	scanner := bufio.NewScanner(reader)
 	scanner.Buffer(make([]byte, 0, 64*1024), 1024*1024)
 	for scanner.Scan() {
 		a.emitLaunchEvent(domain.LaunchEvent{
-			ProfileID: profileID,
-			Status:    domain.LaunchRunning,
-			Stream:    stream,
-			Message:   scanner.Text(),
-			Time:      time.Now().UTC().Format(time.RFC3339),
+			ProfileID:  client.ProfileID,
+			PlayerName: client.Name,
+			Status:     domain.LaunchRunning,
+			Stream:     stream,
+			Message:    scanner.Text(),
+			Time:       time.Now().UTC().Format(time.RFC3339),
 		})
 	}
 	if err := scanner.Err(); err != nil {
 		a.emitLaunchEvent(domain.LaunchEvent{
-			ProfileID: profileID,
-			Status:    domain.LaunchFailed,
-			Stream:    stream,
-			Message:   "Log stream failed: " + err.Error(),
-			Time:      time.Now().UTC().Format(time.RFC3339),
+			ProfileID:  client.ProfileID,
+			PlayerName: client.Name,
+			Status:     domain.LaunchFailed,
+			Stream:     stream,
+			Message:    "Log stream failed: " + err.Error(),
+			Time:       time.Now().UTC().Format(time.RFC3339),
 		})
 	}
 }
@@ -2649,24 +2677,25 @@ func (a *App) streamLocalServerOutput(serverID string, stream string, reader io.
 	}
 }
 
-func (a *App) waitForLaunch(profileID string, command *exec.Cmd) {
+func (a *App) waitForLaunch(client domain.PlayerSession, command *exec.Cmd) {
 	err := command.Wait()
 	exitCode := command.ProcessState.ExitCode()
 	status := domain.LaunchStopped
 	message := "Minecraft process stopped"
-	if err != nil {
+	if err != nil && !a.takeLaunchStopping(client.ID) {
 		status = domain.LaunchFailed
 		message = "Minecraft process failed: " + err.Error()
 	}
 
-	a.releaseLaunch(profileID)
+	a.releaseLaunch(client.ID)
 
 	a.emitLaunchEvent(domain.LaunchEvent{
-		ProfileID: profileID,
-		Status:    status,
-		Message:   message,
-		ExitCode:  exitCode,
-		Time:      time.Now().UTC().Format(time.RFC3339),
+		ProfileID:  client.ProfileID,
+		PlayerName: client.Name,
+		Status:     status,
+		Message:    message,
+		ExitCode:   exitCode,
+		Time:       time.Now().UTC().Format(time.RFC3339),
 	})
 }
 
