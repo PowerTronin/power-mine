@@ -1,9 +1,22 @@
 package javasvc
 
 import (
+	"archive/zip"
+	"context"
+	"crypto/sha256"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
+	"sync/atomic"
 	"testing"
+
+	"power-mine/internal/domain"
 )
 
 func TestParseJavaVersion(t *testing.T) {
@@ -66,6 +79,9 @@ func TestAdoptiumPlatformMapping(t *testing.T) {
 	if got, err := adoptiumOS("linux"); err != nil || got != "linux" {
 		t.Fatalf("adoptiumOS(linux) = %q, %v; want linux, nil", got, err)
 	}
+	if got, err := adoptiumOS("windows"); err != nil || got != "windows" {
+		t.Fatalf("adoptiumOS(windows) = %q, %v; want windows, nil", got, err)
+	}
 	if got, err := adoptiumArch("amd64"); err != nil || got != "x64" {
 		t.Fatalf("adoptiumArch(amd64) = %q, %v; want x64, nil", got, err)
 	}
@@ -106,11 +122,102 @@ func TestFindJavaExecutableFindsNestedRuntime(t *testing.T) {
 	}
 }
 
+func TestExtractZipFindsWindowsJavaExecutable(t *testing.T) {
+	root := t.TempDir()
+	archivePath := filepath.Join(root, "temurin.zip")
+	archiveFile, err := os.Create(archivePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writer := zip.NewWriter(archiveFile)
+	entry, err := writer.Create("jdk-21/bin/java.exe")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := entry.Write([]byte("windows executable")); err != nil {
+		t.Fatal(err)
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := archiveFile.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	installDir := filepath.Join(root, "runtime")
+	if err := extractRuntimeArchive(context.Background(), archivePath, installDir, 1); err != nil {
+		t.Fatalf("extractRuntimeArchive returned error: %v", err)
+	}
+
+	got, err := findJavaExecutable(installDir)
+	if err != nil {
+		t.Fatalf("findJavaExecutable returned error: %v", err)
+	}
+	want := filepath.Join(installDir, "bin", "java.exe")
+	if got != want {
+		t.Fatalf("findJavaExecutable = %q, want %q", got, want)
+	}
+}
+
 func TestScaledPercent(t *testing.T) {
 	if got := scaledPercent(50, 100, 10, 72); got != 46 {
 		t.Fatalf("scaledPercent = %d, want 46", got)
 	}
 	if got := scaledPercent(100, 100, 10, 72); got != 82 {
 		t.Fatalf("scaledPercent complete = %d, want 82", got)
+	}
+}
+
+func TestJavaDownloadRecoversFromInterruptedTransfer(t *testing.T) {
+	payload := strings.Repeat("x", 256*1024)
+	var attempts atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if attempts.Add(1) == 1 {
+			w.Header().Set("Content-Length", strconv.Itoa(len(payload)))
+			io.WriteString(w, payload[:100])
+			return
+		}
+		if r.Header.Get("Range") != "bytes=100-" {
+			t.Errorf("missing resume offset: %q", r.Header.Get("Range"))
+		}
+		w.Header().Set("Content-Range", fmt.Sprintf("bytes 100-%d/%d", len(payload)-1, len(payload)))
+		w.WriteHeader(http.StatusPartialContent)
+		io.WriteString(w, payload[100:])
+	}))
+	defer server.Close()
+	dir := t.TempDir()
+	s := NewService(dir)
+	asset := temurinPackage{Link: server.URL, Size: int64(len(payload)), Checksum: fmt.Sprintf("%x", sha256.Sum256([]byte(payload)))}
+	path := filepath.Join(dir, "runtime.zip")
+	ctx := context.Background()
+	err := retryJavaRequest(ctx, func() error {
+		return s.ensureArchive(ctx, path, asset, func(domain.JavaInstallProgress) {})
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if attempts := attempts.Load(); attempts != 2 {
+		t.Fatalf("got %d attempts, want 2", attempts)
+	}
+	if ok, err := validArchive(path, asset); !ok || err != nil {
+		t.Fatalf("invalid archive: %v", err)
+	}
+	if files, err := os.ReadDir(dir); err != nil || len(files) != 1 {
+		t.Fatalf("temporary files left after retry: %v %v", files, err)
+	}
+}
+
+func TestJavaInstallReportsStageAndCause(t *testing.T) {
+	cause := javaHTTPError{"Java package download", 403}
+	attempts := 0
+	err := retryJavaRequest(context.Background(), func() error { attempts++; return cause })
+	if attempts != 1 {
+		t.Fatalf("retried a permanent failure %d times", attempts)
+	}
+	var event domain.JavaInstallProgress
+	result := emitError(func(e domain.JavaInstallProgress) { event = e }, "download", "Could not download Java runtime", err)
+	if !errors.Is(result, cause) || !event.Done || event.Stage != "download" || event.Error != result.Error() ||
+		!strings.Contains(event.Error, "Could not download Java runtime") || !strings.Contains(event.Error, "HTTP 403") {
+		t.Fatalf("unexpected failure: %v %+v", result, event)
 	}
 }

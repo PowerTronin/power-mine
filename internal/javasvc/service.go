@@ -2,14 +2,17 @@ package javasvc
 
 import (
 	"archive/tar"
+	"archive/zip"
 	"bytes"
 	"compress/gzip"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -24,17 +27,21 @@ import (
 
 const adoptiumAssetsURL = "https://api.adoptium.net/v3/assets/latest/%d/hotspot?architecture=%s&heap_size=normal&image_type=jre&jvm_impl=hotspot&os=%s&project=jdk&vendor=eclipse"
 
+var errInstallBusy = errors.New("installation already in progress")
+
 type ProgressFunc func(domain.JavaInstallProgress)
 
 type Service struct {
-	dataDir string
-	client  *http.Client
+	dataDir     string
+	client      *http.Client
+	idleTimeout time.Duration
 }
 
 func NewService(dataDir string) *Service {
 	return &Service{
-		dataDir: dataDir,
-		client:  &http.Client{Timeout: 10 * time.Minute},
+		dataDir:     dataDir,
+		client:      &http.Client{},
+		idleTimeout: 90 * time.Second,
 	}
 }
 
@@ -94,6 +101,20 @@ func (s *Service) InstallTemurin(ctx context.Context, version int, progress Prog
 	}
 
 	runtimeRoot := filepath.Join(s.dataDir, "runtimes", fmt.Sprintf("temurin-%d", version))
+	// The desktop app and headless commands share the same .part file.
+	// Keep the lock file in place. The OS releases its lock even after a crash.
+	if err := os.MkdirAll(filepath.Join(runtimeRoot, "downloads"), 0o755); err != nil {
+		return "", emitError(emit, "prepare", "Could not create Java runtime directory", err)
+	}
+	lock, err := os.OpenFile(filepath.Join(runtimeRoot, ".install.lock"), os.O_CREATE|os.O_RDWR, 0600)
+	if err != nil {
+		return "", emitError(emit, "prepare", "Could not open Java installation lock", err)
+	}
+	defer lock.Close()
+	if err := lockInstall(lock); err != nil {
+		return "", emitError(emit, "prepare", fmt.Sprintf("Cannot install Java %d", version), err)
+	}
+
 	currentDir := filepath.Join(runtimeRoot, "current")
 	if javaPath, ok := s.findUsableJava(ctx, currentDir); ok {
 		emit(domain.JavaInstallProgress{
@@ -112,21 +133,20 @@ func (s *Service) InstallTemurin(ctx context.Context, version int, progress Prog
 		Percent: 5,
 	})
 
-	asset, err := s.fetchTemurinAsset(ctx, version)
-	if err != nil {
-		emitError(emit, "metadata", "Could not resolve Java runtime", err)
-		return "", err
-	}
-
-	if err := os.MkdirAll(filepath.Join(runtimeRoot, "downloads"), 0o755); err != nil {
-		emitError(emit, "prepare", "Could not create Java runtime directory", err)
-		return "", err
+	var asset temurinPackage
+	if err := retryJavaRequest(ctx, func() error {
+		var err error
+		asset, err = s.fetchTemurinAsset(ctx, version)
+		return err
+	}); err != nil {
+		return "", emitError(emit, "metadata", "Could not resolve Java runtime", err)
 	}
 
 	archivePath := filepath.Join(runtimeRoot, "downloads", asset.Name)
-	if err := s.ensureArchive(ctx, archivePath, asset, emit); err != nil {
-		emitError(emit, "download", "Could not download Java runtime", err)
-		return "", err
+	if err := retryJavaRequest(ctx, func() error {
+		return s.ensureArchive(ctx, archivePath, asset, emit)
+	}); err != nil {
+		return "", emitError(emit, "download", "Could not download Java runtime", err)
 	}
 
 	emit(domain.JavaInstallProgress{
@@ -137,12 +157,10 @@ func (s *Service) InstallTemurin(ctx context.Context, version int, progress Prog
 
 	tmpDir := filepath.Join(runtimeRoot, fmt.Sprintf(".install-%d", time.Now().UnixNano()))
 	if err := os.RemoveAll(tmpDir); err != nil {
-		emitError(emit, "extract", "Could not prepare Java extraction directory", err)
-		return "", err
+		return "", emitError(emit, "extract", "Could not prepare Java extraction directory", err)
 	}
 	if err := os.MkdirAll(tmpDir, 0o755); err != nil {
-		emitError(emit, "extract", "Could not prepare Java extraction directory", err)
-		return "", err
+		return "", emitError(emit, "extract", "Could not prepare Java extraction directory", err)
 	}
 	cleanupTmp := true
 	defer func() {
@@ -151,20 +169,17 @@ func (s *Service) InstallTemurin(ctx context.Context, version int, progress Prog
 		}
 	}()
 
-	if err := extractTarGz(ctx, archivePath, tmpDir, 1); err != nil {
-		emitError(emit, "extract", "Could not extract Java runtime", err)
-		return "", err
+	if err := extractRuntimeArchive(ctx, archivePath, tmpDir, 1); err != nil {
+		return "", emitError(emit, "extract", "Could not extract Java runtime", err)
 	}
 
 	tmpJavaPath, err := findJavaExecutable(tmpDir)
 	if err != nil {
-		emitError(emit, "configure", "Could not locate java executable", err)
-		return "", err
+		return "", emitError(emit, "configure", "Could not locate java executable", err)
 	}
 	relativeJavaPath, err := filepath.Rel(tmpDir, tmpJavaPath)
 	if err != nil {
-		emitError(emit, "configure", "Could not configure Java runtime", err)
-		return "", err
+		return "", emitError(emit, "configure", "Could not configure Java runtime", err)
 	}
 
 	emit(domain.JavaInstallProgress{
@@ -174,20 +189,17 @@ func (s *Service) InstallTemurin(ctx context.Context, version int, progress Prog
 	})
 
 	if err := os.RemoveAll(currentDir); err != nil {
-		emitError(emit, "configure", "Could not replace previous Java runtime", err)
-		return "", err
+		return "", emitError(emit, "configure", "Could not replace previous Java runtime", err)
 	}
 	if err := os.Rename(tmpDir, currentDir); err != nil {
-		emitError(emit, "configure", "Could not activate Java runtime", err)
-		return "", err
+		return "", emitError(emit, "configure", "Could not activate Java runtime", err)
 	}
 	cleanupTmp = false
 
 	javaPath := filepath.Join(currentDir, relativeJavaPath)
 	if status := s.Validate(ctx, javaPath); !status.OK {
 		err := fmt.Errorf("%s", status.Message)
-		emitError(emit, "validate", "Installed Java failed validation", err)
-		return "", err
+		return "", emitError(emit, "validate", "Installed Java failed validation", err)
 	}
 
 	emit(domain.JavaInstallProgress{
@@ -271,6 +283,39 @@ func (s *Service) findUsableJava(ctx context.Context, root string) (string, bool
 	return javaPath, status.OK
 }
 
+type javaHTTPError struct {
+	source string
+	code   int
+}
+
+func (e javaHTTPError) Error() string {
+	return fmt.Sprintf("%s returned HTTP %d %s", e.source, e.code, http.StatusText(e.code))
+}
+
+func retryJavaRequest(ctx context.Context, request func() error) error {
+	for attempt := 1; ; attempt++ {
+		err := request()
+		if err == nil || attempt >= 3 || ctx.Err() != nil {
+			return err
+		}
+		var status javaHTTPError
+		var network *net.OpError
+		var timeout net.Error
+		transient := errors.As(err, &status) && (status.code == 408 || status.code >= 500) ||
+			errors.Is(err, errDownloadIdle) || errors.Is(err, errRestartDownload) ||
+			errors.Is(err, io.ErrUnexpectedEOF) || errors.As(err, &network) ||
+			(errors.As(err, &timeout) && timeout.Timeout())
+		if !transient {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(time.Duration(attempt) * time.Second):
+		}
+	}
+}
+
 func (s *Service) fetchTemurinAsset(ctx context.Context, version int) (temurinPackage, error) {
 	osName, err := adoptiumOS(runtime.GOOS)
 	if err != nil {
@@ -281,6 +326,8 @@ func (s *Service) fetchTemurinAsset(ctx context.Context, version int) (temurinPa
 		return temurinPackage{}, err
 	}
 
+	ctx, cancel := context.WithTimeout(ctx, time.Minute)
+	defer cancel()
 	url := fmt.Sprintf(adoptiumAssetsURL, version, arch, osName)
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
@@ -296,7 +343,7 @@ func (s *Service) fetchTemurinAsset(ctx context.Context, version int) (temurinPa
 	defer response.Body.Close()
 
 	if response.StatusCode < http.StatusOK || response.StatusCode >= http.StatusMultipleChoices {
-		return temurinPackage{}, fmt.Errorf("adoptium metadata request failed: %s", response.Status)
+		return temurinPackage{}, javaHTTPError{"Adoptium metadata", response.StatusCode}
 	}
 
 	var assets []temurinAsset
@@ -306,88 +353,14 @@ func (s *Service) fetchTemurinAsset(ctx context.Context, version int) (temurinPa
 	if len(assets) == 0 || assets[0].Binary.Package.Link == "" || assets[0].Binary.Package.Name == "" {
 		return temurinPackage{}, fmt.Errorf("temurin java %d jre is unavailable for %s/%s", version, osName, arch)
 	}
-	return assets[0].Binary.Package, nil
-}
-
-func (s *Service) ensureArchive(ctx context.Context, archivePath string, asset temurinPackage, emit ProgressFunc) error {
-	if ok, err := validArchive(archivePath, asset); err != nil {
-		return err
-	} else if ok {
-		emit(domain.JavaInstallProgress{
-			Stage:   "download",
-			Message: "Using cached Java archive",
-			Current: asset.Size,
-			Total:   asset.Size,
-			Percent: 82,
-		})
-		return nil
+	asset := assets[0].Binary.Package
+	if !filepath.IsLocal(asset.Name) || filepath.Base(asset.Name) != asset.Name || asset.Name == "." {
+		return temurinPackage{}, fmt.Errorf("invalid Java archive name %q", asset.Name)
 	}
-
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, asset.Link, nil)
-	if err != nil {
-		return err
+	if checksum, err := hex.DecodeString(asset.Checksum); err != nil || len(checksum) != sha256.Size || asset.Size <= 0 {
+		return temurinPackage{}, fmt.Errorf("missing or invalid Java package size or SHA-256")
 	}
-	request.Header.Set("User-Agent", "Power-Mine-Launcher/0.1")
-
-	response, err := s.client.Do(request)
-	if err != nil {
-		return err
-	}
-	defer response.Body.Close()
-
-	if response.StatusCode < http.StatusOK || response.StatusCode >= http.StatusMultipleChoices {
-		return fmt.Errorf("java download request failed: %s", response.Status)
-	}
-
-	if err := os.MkdirAll(filepath.Dir(archivePath), 0o755); err != nil {
-		return err
-	}
-	tmp, err := os.CreateTemp(filepath.Dir(archivePath), filepath.Base(archivePath)+".*.part")
-	if err != nil {
-		return err
-	}
-	tmpName := tmp.Name()
-	removeTemp := true
-	defer func() {
-		if removeTemp {
-			_ = os.Remove(tmpName)
-		}
-	}()
-
-	total := asset.Size
-	if total <= 0 {
-		total = response.ContentLength
-	}
-	hash := sha256.New()
-	reader := &progressReader{
-		reader: response.Body,
-		total:  total,
-		onProgress: func(current, total int64) {
-			emit(domain.JavaInstallProgress{
-				Stage:   "download",
-				Message: "Downloading Java runtime",
-				Current: current,
-				Total:   total,
-				Percent: scaledPercent(current, total, 10, 72),
-			})
-		},
-	}
-
-	written, err := io.Copy(io.MultiWriter(tmp, hash), reader)
-	if closeErr := tmp.Close(); err == nil {
-		err = closeErr
-	}
-	if err != nil {
-		return err
-	}
-	if err := validateArchiveHashAndSize(hex.EncodeToString(hash.Sum(nil)), written, asset); err != nil {
-		return err
-	}
-	if err := os.Rename(tmpName, archivePath); err != nil {
-		return err
-	}
-	removeTemp = false
-	return nil
+	return asset, nil
 }
 
 func validArchive(path string, asset temurinPackage) (bool, error) {
@@ -486,6 +459,70 @@ func extractTarGz(ctx context.Context, archivePath string, targetDir string, str
 	}
 }
 
+func extractRuntimeArchive(ctx context.Context, archivePath string, targetDir string, stripComponents int) error {
+	if strings.EqualFold(filepath.Ext(archivePath), ".zip") {
+		return extractZip(ctx, archivePath, targetDir, stripComponents)
+	}
+	return extractTarGz(ctx, archivePath, targetDir, stripComponents)
+}
+
+func extractZip(ctx context.Context, archivePath string, targetDir string, stripComponents int) error {
+	archive, err := zip.OpenReader(archivePath)
+	if err != nil {
+		return err
+	}
+	defer archive.Close()
+
+	for _, entry := range archive.File {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		default:
+		}
+
+		relativePath, ok := stripPathComponents(entry.Name, stripComponents)
+		if !ok {
+			continue
+		}
+		targetPath, err := safeJoin(targetDir, relativePath)
+		if err != nil {
+			return err
+		}
+		if entry.FileInfo().IsDir() {
+			if err := os.MkdirAll(targetPath, entry.Mode().Perm()); err != nil {
+				return err
+			}
+			continue
+		}
+
+		if err := os.MkdirAll(filepath.Dir(targetPath), 0o755); err != nil {
+			return err
+		}
+		source, err := entry.Open()
+		if err != nil {
+			return err
+		}
+		destination, err := os.OpenFile(targetPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, entry.Mode().Perm())
+		if err != nil {
+			_ = source.Close()
+			return err
+		}
+		_, copyErr := io.Copy(destination, source)
+		closeDestinationErr := destination.Close()
+		closeSourceErr := source.Close()
+		if copyErr != nil {
+			return copyErr
+		}
+		if closeDestinationErr != nil {
+			return closeDestinationErr
+		}
+		if closeSourceErr != nil {
+			return closeSourceErr
+		}
+	}
+	return nil
+}
+
 func writeTarFile(reader io.Reader, targetPath string, mode os.FileMode) error {
 	file, err := os.OpenFile(targetPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, mode)
 	if err != nil {
@@ -538,7 +575,8 @@ func findJavaExecutable(root string) (string, error) {
 		if entry.IsDir() {
 			return nil
 		}
-		if filepath.Base(path) == "java" && filepath.Base(filepath.Dir(path)) == "bin" {
+		baseName := strings.ToLower(filepath.Base(path))
+		if (baseName == "java" || baseName == "java.exe") && strings.EqualFold(filepath.Base(filepath.Dir(path)), "bin") {
 			found = path
 			return filepath.SkipAll
 		}
@@ -591,6 +629,8 @@ func adoptiumOS(goos string) (string, error) {
 		return "mac", nil
 	case "linux":
 		return "linux", nil
+	case "windows":
+		return "windows", nil
 	default:
 		return "", fmt.Errorf("unsupported os %q for Java runtime install", goos)
 	}
@@ -618,13 +658,15 @@ func scaledPercent(current int64, total int64, min int, span int) int {
 	return percent
 }
 
-func emitError(emit ProgressFunc, stage string, message string, err error) {
+func emitError(emit ProgressFunc, stage string, message string, err error) error {
+	err = fmt.Errorf("%s: %w", message, err)
 	emit(domain.JavaInstallProgress{
 		Stage:   stage,
 		Message: message,
 		Done:    true,
 		Error:   err.Error(),
 	})
+	return err
 }
 
 type progressReader struct {

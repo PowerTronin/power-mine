@@ -4,6 +4,18 @@ Power Mine is a Go + Wails desktop launcher for Minecraft Java Edition.
 
 The current preview targets desktop Linux, Windows, and macOS with local profile management, offline player mode, Java runtime setup, Minecraft installation and launch, Modrinth browsing, local mod management, logs, and Modrinth `.mrpack` import/export.
 
+## Resuming a Java download
+
+If a Java installation stops, choose **Install Java** again for the same version.
+Power Mine keeps the partial archive in `runtimes/temurin-<version>/downloads`
+under the launcher data directory. The desktop app and headless installer share
+this folder. Only one process can install a given Java version at a time.
+
+The archive download has no overall time limit. After 90 seconds without data
+the launcher retries, up to three attempts in total. If the server ignores the
+requested byte range, the launcher starts the file again. Power Mine verifies
+the complete archive's size and SHA-256 before extraction.
+
 ## Local multiplayer
 
 On **Home → Local multiplayer**, choose an installed client profile and a local

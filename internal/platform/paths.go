@@ -23,14 +23,26 @@ func AppDataDir() (string, error) {
 		return "", err
 	}
 
-	switch runtime.GOOS {
+	return appDataDir(runtime.GOOS, home, os.Getenv("XDG_DATA_HOME"), os.Getenv("LOCALAPPDATA"))
+}
+
+func appDataDir(goos string, home string, dataHome string, localAppData string) (string, error) {
+	switch goos {
 	case "darwin":
 		return filepath.Join(home, macOSAppSubdir), nil
 	case "linux":
-		if dataHome := os.Getenv("XDG_DATA_HOME"); dataHome != "" {
+		if dataHome != "" {
 			return filepath.Join(dataHome, LinuxAppDir), nil
 		}
 		return filepath.Join(home, ".local", "share", LinuxAppDir), nil
+	case "windows":
+		if localAppData != "" {
+			return filepath.Join(localAppData, AppName), nil
+		}
+		if home != "" {
+			return filepath.Join(home, "AppData", "Local", AppName), nil
+		}
+		return "", errors.New("unable to determine Windows app data directory")
 	default:
 		return "", errors.New("unsupported platform for Power Mine MVP")
 	}

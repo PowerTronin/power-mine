@@ -6409,6 +6409,7 @@ function localServerProgressMessage(progress: LocalServerProgress) {
 }
 
 function javaProgressMessage(progress: JavaInstallProgress) {
+    if (progress.error) return progress.error;
     const counter = progress.total > 0 ? ` (${formatBytes(progress.current)} / ${formatBytes(progress.total)})` : '';
     return `${progress.message}${counter}`;
 }
