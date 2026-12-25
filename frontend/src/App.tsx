@@ -53,6 +53,7 @@ import {
     SearchModrinthMods,
     SelectProfile,
     SendLocalServerCommand,
+    SetProfileJava,
     SetProfileModEnabled,
     StartLocalServer,
     StopLocalServer,
@@ -149,7 +150,13 @@ type LauncherLog = {
     serverId?: string;
 };
 
+type LaunchAction =
+    | {kind: 'memory' | 'mods'}
+    | {kind: 'java'; javaMajor?: number}
+    | {kind: 'searchMod'; modId: string};
+
 type LaunchEvent = {
+    action?: LaunchAction;
     playerName?: string;
     profileId: string;
     status: 'starting' | 'running' | 'stopped' | 'failed';
@@ -247,6 +254,8 @@ function App() {
     const [profileModLists, setProfileModLists] = useState<Record<string, domain.ModList>>({});
     const [profileGameLogLists, setProfileGameLogLists] = useState<Record<string, domain.GameLogList>>({});
     const [profileGameLogContents, setProfileGameLogContents] = useState<Record<string, domain.GameLogContent>>({});
+    const [launchFailure, setLaunchFailure] = useState<LaunchEvent | null>(null);
+    const [applyingJava, setApplyingJava] = useState(false);
     const [launchStates, setLaunchStates] = useState<Record<string, LaunchState>>({});
     const [localServerProgress, setLocalServerProgress] = useState<Record<string, LocalServerProgress>>({});
     const [localServerRunStates, setLocalServerRunStates] = useState<Record<string, LocalServerRunState>>({});
@@ -254,6 +263,7 @@ function App() {
     const [selectedProfileId, setSelectedProfileId] = useState('');
     const [selectedLocalServerId, setSelectedLocalServerId] = useState('');
     const [librarySelectionType, setLibrarySelectionType] = useState<LibrarySelectionType>('profile');
+    const [settingsFocus, setSettingsFocus] = useState<'memory' | 'mods' | 'java'>();
     const [profileSettingsId, setProfileSettingsId] = useState('');
     const [localServerSettingsId, setLocalServerSettingsId] = useState('');
     const [profileSettingsDraft, setProfileSettingsDraft] = useState<ProfileSettingsDraft | null>(null);
@@ -295,6 +305,7 @@ function App() {
         () => profiles.find((profile) => profile.id === selectedProfileId) ?? profiles[0],
         [profiles, selectedProfileId]
     );
+    const failedProfile = profiles.find(profile => profile.id === launchFailure?.profileId);
     const browseProfile = useMemo(
         () => profiles.find((profile) => profile.id === browseProfileId) ?? selectedProfile,
         [profiles, browseProfileId, selectedProfile]
@@ -446,6 +457,13 @@ function App() {
         return EventsOn('launch:event', (event: LaunchEvent) => {
             if (!event?.profileId) {
                 return;
+            }
+            if (!event.stream && event.status === 'failed') {
+                setMessage('');
+                setLaunchFailure(event);
+                if (event.action?.kind === 'java') void refreshProfileJavaRuntime(event.profileId);
+            } else if (!event.stream && event.status === 'starting') {
+                setLaunchFailure(current => current?.profileId === event.profileId && current.playerName === event.playerName ? null : current);
             }
             if (!event.stream && !event.playerName) {
                 setLaunchStates((current) => ({
@@ -828,7 +846,14 @@ function App() {
         }
     }
 
-    async function installJava(version = 21) {
+    async function selectProfileJava(profileId: string, version: number) {
+        const updated = await SetProfileJava(profileId, version);
+        if (version === 0) setMessage(`Restored the default Java runtime for ${updated.name}.`);
+        setProfiles(current => current.map(profile => profile.id === updated.id ? updated : profile));
+        await refreshProfileJavaRuntime(profileId);
+    }
+
+    async function installJava(version = 21, failure?: LaunchEvent) {
         try {
             setError('');
             setMessage('');
@@ -846,16 +871,24 @@ function App() {
                 source: 'Java Installer',
                 message: `Java ${version} install requested.`,
             });
+            if (failure) setApplyingJava(true);
             const status = await InstallJava(version);
-            setMessage(status.message);
+            if (!status.ok) throw new Error(status.message);
+            if (failure) {
+                await selectProfileJava(failure.profileId, version);
+                setLaunchFailure(current => current === failure ? null : current);
+                setMessage(`Java ${version} selected for ${failedProfile?.name ?? failure.profileId}.`);
+            } else {
+                setMessage(status.message);
+            }
             appendLog({
-                level: status.ok ? 'success' : 'error',
+                level: 'success',
                 source: 'Java',
                 message: status.message,
+                profileId: failure?.profileId,
             });
-            if (selectedProfile?.id) {
-                await refreshProfileJavaRuntime(selectedProfile.id);
-            }
+            const refreshId = profileSettingsId || selectedProfile?.id;
+            if (!failure && refreshId) await refreshProfileJavaRuntime(refreshId);
         } catch (err) {
             const text = errorText(err);
             setError(text);
@@ -874,6 +907,8 @@ function App() {
                 source: 'Java Installer',
                 message: `Java install failed: ${text}`,
             });
+        } finally {
+            if (failure) setApplyingJava(false);
         }
     }
 
@@ -1345,13 +1380,23 @@ function App() {
         }
     }
 
-    function openProfileSettings(profile: domain.Profile) {
+    useEffect(() => {
+        if (!settingsFocus || !profileSettingsId) return;
+        const field = document.querySelector<HTMLElement>(`.settings-dialog [data-focus="${settingsFocus}"]`);
+        field?.focus({preventScroll: true});
+        field?.scrollIntoView({block: 'center'});
+    }, [settingsFocus, profileSettingsId]);
+
+    function openProfileSettings(profile: domain.Profile, focus?: 'memory' | 'mods' | 'java') {
+        setSettingsFocus(focus);
+        void refreshProfileJavaRuntime(profile.id);
         setProfileSettingsId(profile.id);
         setProfileSettingsDraft(profileSettingsDraftFrom(profile));
         refreshProfileMods(profile.id);
     }
 
     function closeProfileSettings() {
+        setSettingsFocus(undefined);
         setProfileSettingsId('');
         setProfileSettingsDraft(null);
     }
@@ -2294,14 +2339,15 @@ function App() {
         setBrowseInstallKey('');
         setBrowseDeleteKey('');
         setBrowseUpdateKey('');
+        if (!projectId && cleanQuery) {
+            await searchModrinthForProfile(profileId, cleanQuery);
+            return;
+        }
         await refreshInstalledModrinthProjects(profileId);
         await refreshModrinthUpdates(profileId);
         if (projectId) {
             await openModrinthProjectForProfile(profileId, projectId);
             return;
-        }
-        if (cleanQuery) {
-            await searchModrinthForProfile(profileId, cleanQuery);
         }
     }
 
@@ -2381,7 +2427,8 @@ function App() {
                 profileId: id,
             });
             const state = await LaunchProfile(id);
-            setLaunchStates((current) => ({
+            // A fast exit event can arrive before the launch call returns.
+            setLaunchStates((current) => current[id]?.endedAt ? current : ({
                 ...current,
                 [id]: {
                     profileId: state.profileId,
@@ -2559,7 +2606,21 @@ function App() {
                     </div>
                 </header>
 
-                {error && <div className="banner error">{error}</div>}
+                {launchFailure && failedProfile && (
+                    <LaunchFailureBanner
+                        failure={launchFailure}
+                        profile={failedProfile}
+                        runtime={profileJavaRuntimes[failedProfile.id]}
+                        progress={javaInstallProgress}
+                        applyingJava={applyingJava}
+                        onInstall={version => void installJava(version, launchFailure)}
+                        onSettings={target => openProfileSettings(failedProfile, target)}
+                        onSearch={modId => void browseProfileMod(failedProfile.id, '', modId)}
+                        onLogs={() => navigateToScreen('logs')}
+                        onDismiss={() => setLaunchFailure(null)}
+                    />
+                )}
+                {error && <div className="banner error" role="alert">{error}</div>}
                 {message && <div className="banner success">{message}</div>}
 
                 {screen === 'home' && (
@@ -2984,6 +3045,7 @@ function App() {
                 {settingsProfile && profileSettingsDraft && (
                     <ProfileSettingsDialog
                         profile={settingsProfile}
+                        onResetJava={() => selectProfileJava(settingsProfile.id, 0)}
                         draft={profileSettingsDraft}
                         javaRuntime={settingsProfileJavaRuntime}
                         javaInstallProgress={javaInstallProgress}
@@ -4078,8 +4140,70 @@ function ProfileDetail({
     );
 }
 
+function LaunchFailureBanner({
+    failure, profile, runtime, progress, applyingJava, onInstall, onSettings, onSearch, onLogs, onDismiss,
+}: {
+    failure: LaunchEvent;
+    profile: domain.Profile;
+    runtime?: domain.ProfileJavaRuntime;
+    progress: JavaInstallProgress | null;
+    applyingJava: boolean;
+    onInstall: (version: number) => void;
+    onSettings: (target: 'memory' | 'java' | 'mods') => void;
+    onSearch: (modId: string) => void;
+    onLogs: () => void;
+    onDismiss: () => void;
+}) {
+    const action = failure.action;
+    const target = action?.kind === 'java' ? action.javaMajor : undefined;
+    const needsNewerJava = !!runtime && !!target && target > runtime.requiredMajor;
+    const legacy = needsNewerJava && runtime.requiredMajor <= 8;
+    const installVersion = needsNewerJava ? target : runtime?.installed ? undefined : runtime?.requiredMajor;
+    const hasMods = action?.kind === 'mods' || action?.kind === 'searchMod';
+
+    return (
+        <section className="banner error launch-failure" aria-label="Launch failed">
+            <div role="alert">
+                <strong>{profile.name}{failure.playerName && ` / ${failure.playerName}`}</strong>
+                <p>{failure.message}</p>
+                {legacy && <p>This profile needs Java 8. Choose a mod build that supports Java 8.</p>}
+                {failure.playerName && hasMods && <p>Changes to profile mods do not update this player's existing mods folder.</p>}
+            </div>
+            {action?.kind === 'java' && applyingJava && progress && (
+                <div role="status">
+                    {javaProgressMessage(progress)}
+                    <ProgressBar progress={progress}/>
+                </div>
+            )}
+            <div className="launch-failure-actions">
+                {action?.kind === 'memory' && (
+                    <button className="primary" type="button" onClick={() => onSettings('memory')}>Adjust memory</button>
+                )}
+                {action?.kind === 'java' && (
+                    <>
+                        {installVersion && !legacy && (
+                            <button className="primary" type="button" disabled={applyingJava || isJavaInstalling(progress)}
+                                onClick={() => onInstall(installVersion)}>Install and use Java {installVersion}</button>
+                        )}
+                        <button type="button" onClick={() => onSettings('java')}>Review Java</button>
+                    </>
+                )}
+                {action?.kind === 'searchMod' && profile.loader.type !== 'vanilla' && (
+                    <button className="primary" type="button" onClick={() => { onSearch(action.modId); onDismiss(); }}>
+                        Find {action.modId} on Modrinth
+                    </button>
+                )}
+                {hasMods && <button type="button" onClick={() => onSettings('mods')}>Manage mods</button>}
+                <button type="button" onClick={() => { onLogs(); onDismiss(); }}>View logs</button>
+                <button className="dismiss" type="button" onClick={onDismiss}>Dismiss</button>
+            </div>
+        </section>
+    );
+}
+
 function ProfileSettingsDialog({
     profile,
+    onResetJava,
     draft,
     javaRuntime,
     javaInstallProgress,
@@ -4103,6 +4227,7 @@ function ProfileSettingsDialog({
     onDeleteMod
 }: {
     profile: domain.Profile;
+    onResetJava: () => Promise<void>;
     draft: ProfileSettingsDraft;
     javaRuntime?: domain.ProfileJavaRuntime;
     javaInstallProgress: JavaInstallProgress | null;
@@ -4136,6 +4261,7 @@ function ProfileSettingsDialog({
                     <button type="button" onClick={onClose}>Close</button>
                 </div>
                 <ProfileSettingsPanel
+                    onResetJava={onResetJava}
                     profile={profile}
                     draft={draft}
                     javaRuntime={javaRuntime}
@@ -4997,6 +5123,7 @@ function ModrinthVersionList({
 }
 
 function ProfileSettingsPanel({
+    onResetJava,
     profile,
     draft,
     javaRuntime,
@@ -5019,6 +5146,7 @@ function ProfileSettingsPanel({
     onBulkToggleMods,
     onDeleteMod
 }: {
+    onResetJava: () => Promise<void>;
     profile: domain.Profile;
     draft: ProfileSettingsDraft;
     javaRuntime?: domain.ProfileJavaRuntime;
@@ -5041,7 +5169,19 @@ function ProfileSettingsPanel({
     onBulkToggleMods: (profileId: string, fileNames: string[], enabled: boolean) => void;
     onDeleteMod: (profileId: string, fileName: string) => void;
 }) {
-    const showJavaNotice = shouldShowJavaRuntimeNotice(javaRuntime, javaInstallProgress);
+    const [resetError, setResetError] = useState('');
+    const [resetting, setResetting] = useState(false);
+    async function resetJava() {
+        setResetError('');
+        setResetting(true);
+        try {
+            await onResetJava();
+        } catch (err) {
+            setResetError(errorText(err));
+        } finally {
+            setResetting(false);
+        }
+    }
 
     return (
         <form className="profile-settings-panel" onSubmit={onSave}>
@@ -5075,6 +5215,7 @@ function ProfileSettingsPanel({
                     type="number"
                     min="512"
                     step="256"
+                    data-focus="memory"
                     value={draft.maxMB}
                     onChange={(event) => onDraftChange({...draft, maxMB: Number(event.target.value)})}
                 />
@@ -5097,16 +5238,19 @@ function ProfileSettingsPanel({
                     <dd>{profile.id}</dd>
                 </div>
             </dl>
-            {showJavaNotice && (
-                <div className="wide">
-                    <JavaRuntimePanel
-                        runtime={javaRuntime}
-                        progress={javaInstallProgress}
-                        detailed
-                        onInstallJava={onInstallJava}
-                    />
-                </div>
-            )}
+            <div className="wide" data-focus="java" tabIndex={-1}>
+                <JavaRuntimePanel
+                    runtime={javaRuntime}
+                    progress={javaInstallProgress}
+                    detailed
+                    onInstallJava={onInstallJava}
+                />
+                {!!profile.javaMajor && (
+                    <button className="small" type="button" disabled={resetting || isJavaInstalling(javaInstallProgress)}
+                        onClick={resetJava}>Use Minecraft default Java</button>
+                )}
+                {resetError && <p role="alert">{resetError}</p>}
+            </div>
             <ModManager
                 profile={profile}
                 modList={modList}
@@ -5209,7 +5353,7 @@ function ModManager({
     }
 
     return (
-        <section className="mod-manager wide">
+        <section className="mod-manager wide" data-focus="mods" tabIndex={-1}>
             <div className="mod-manager-header">
                 <div>
                     <p className="eyebrow">Mods</p>

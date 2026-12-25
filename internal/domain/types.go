@@ -394,14 +394,23 @@ type PlayerSession struct {
 	Status    LaunchStatus `json:"status"`
 }
 
+// LaunchAction carries only structured parameters for the desktop UI.
+// The launcher never runs commands or opens URLs taken from a game log.
+type LaunchAction struct {
+	Kind      string `json:"kind"`
+	JavaMajor int    `json:"javaMajor,omitempty"`
+	ModID     string `json:"modId,omitempty"`
+}
+
 type LaunchEvent struct {
-	PlayerName string       `json:"playerName,omitempty"`
-	ProfileID  string       `json:"profileId"`
-	Status     LaunchStatus `json:"status"`
-	Stream     string       `json:"stream,omitempty"`
-	Message    string       `json:"message"`
-	ExitCode   int          `json:"exitCode,omitempty"`
-	Time       string       `json:"time"`
+	Action     *LaunchAction `json:"action,omitempty"`
+	PlayerName string        `json:"playerName,omitempty"`
+	ProfileID  string        `json:"profileId"`
+	Status     LaunchStatus  `json:"status"`
+	Stream     string        `json:"stream,omitempty"`
+	Message    string        `json:"message"`
+	ExitCode   int           `json:"exitCode,omitempty"`
+	Time       string        `json:"time"`
 }
 
 type LocalServer struct {
@@ -460,6 +469,7 @@ type LocalServerEvent struct {
 }
 
 type Profile struct {
+	JavaMajor        int            `json:"javaMajor,omitempty"`
 	ID               string         `json:"id"`
 	Name             string         `json:"name"`
 	MinecraftVersion string         `json:"minecraftVersion"`

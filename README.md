@@ -16,6 +16,42 @@ the launcher retries, up to three attempts in total. If the server ignores the
 requested byte range, the launcher starts the file again. Power Mine verifies
 the complete archive's size and SHA-256 before extraction.
 
+## Diagnosing a client crash
+
+The desktop launcher looks for common errors in the game output, new lines
+in `logs/latest.log`, and the newest changed Minecraft or JVM crash report.
+It shows a suggested fix after the client exits. Open **Logs → Launch** for
+the original output or **Logs → Game files** for a profile's reports.
+
+- **Memory** — Check **Profile settings → Max memory MB**. A full Java heap
+  may need a higher limit if RAM is available. If Java cannot reserve memory,
+  close other applications or lower the limit.
+- **Mods** — Check for duplicate mods, missing dependencies, incompatible
+  versions and Mixin failures. Fabric may identify the missing mod by ID.
+- **Java** — A class version error can identify the minimum Java version
+  needed by the game or a mod. Check the profile runtime and mod requirements.
+
+The error banner names the affected profile. **Adjust memory** focuses its
+maximum memory field. **Manage mods** opens its mod list. If the loader gives
+a missing mod ID, **Find … on Modrinth** searches for compatible builds and
+leaves installation to you.
+
+When a newer Java version is required, **Install and use Java** downloads or
+reuses that runtime and selects it for this profile after validation. The
+selection persists across restarts. To undo it, open **Profile settings →
+Use Minecraft default Java**. This keeps the downloaded runtime available.
+Profiles that require Java 8 keep that requirement.
+
+When the cause is unknown, the launcher keeps the original exit error.
+
+### OpenGL launch errors
+
+If Minecraft cannot create its window, the desktop launcher checks the game
+output and the latest log for GLFW errors 65542 and 65543 mentioning OpenGL.
+Open **Logs → Launch** to review the error. Check that your graphics driver
+supports the OpenGL version required by the game. For a virtual machine, also
+check the virtual display adapter, guest driver, and 3D acceleration settings.
+
 ## Local multiplayer
 
 On **Home → Local multiplayer**, choose an installed client profile and a local

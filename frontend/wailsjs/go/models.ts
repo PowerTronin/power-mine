@@ -446,6 +446,7 @@ export namespace domain {
 	    }
 	}
 	export class Profile {
+	    javaMajor?: number;
 	    id: string;
 	    name: string;
 	    minecraftVersion: string;
@@ -463,6 +464,7 @@ export namespace domain {
 
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.javaMajor = source["javaMajor"];
 	        this.id = source["id"];
 	        this.name = source["name"];
 	        this.minecraftVersion = source["minecraftVersion"];

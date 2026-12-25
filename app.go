@@ -417,6 +417,33 @@ func (a *App) InstallJava(version int) (domain.JavaStatus, error) {
 	return status, nil
 }
 
+// SetProfileJava selects an already installed runtime for this profile only.
+// Zero restores the Minecraft default without removing any runtime.
+func (a *App) SetProfileJava(id string, major int) (domain.Profile, error) {
+	if err := a.ensureReady(); err != nil {
+		return domain.Profile{}, err
+	}
+	if major == 0 {
+		return a.profileService.SetJavaMajor(id, 0)
+	}
+	profile, err := a.profileService.Get(id)
+	if err != nil {
+		return domain.Profile{}, err
+	}
+	required, err := a.minecraftService.RequiredJavaVersion(profile.MinecraftVersion)
+	if err != nil {
+		return domain.Profile{}, err
+	}
+	if major < 8 || !javasvc.CompatibleMajor(major, required) {
+		return domain.Profile{}, fmt.Errorf("Java %d is incompatible with Minecraft %s", major, profile.MinecraftVersion)
+	}
+	path, ok := a.javaService.InstalledTemurin(a.ctx, major)
+	if !ok || javasvc.MajorVersion(a.javaService.Validate(a.ctx, path).Version) != major {
+		return domain.Profile{}, fmt.Errorf("install Java %d before selecting it for this profile", major)
+	}
+	return a.profileService.SetJavaMajor(id, major)
+}
+
 func (a *App) GetProfileJavaRuntime(id string) (domain.ProfileJavaRuntime, error) {
 	if err := a.ensureReady(); err != nil {
 		return domain.ProfileJavaRuntime{}, err
@@ -2192,6 +2219,7 @@ func (a *App) launchClient(client domain.PlayerSession) (domain.LaunchState, err
 		return domain.LaunchState{}, err
 	}
 
+	launchLogs := minecraft.TrackLaunchLogs(command.Dir)
 	startedAt := time.Now().UTC().Format(time.RFC3339)
 	if err := command.Start(); err != nil {
 		a.emitLaunchEvent(domain.LaunchEvent{
@@ -2215,9 +2243,7 @@ func (a *App) launchClient(client domain.PlayerSession) (domain.LaunchState, err
 		Time:       startedAt,
 	})
 
-	go a.streamLaunchOutput(client, "stdout", stdout)
-	go a.streamLaunchOutput(client, "stderr", stderr)
-	go a.waitForLaunch(client, command)
+	go a.waitForLaunch(client, command, stdout, stderr, launchLogs)
 
 	return domain.LaunchState{
 		ProfileID: id,
@@ -2496,6 +2522,9 @@ func (a *App) profileJavaRuntime(profile domain.Profile, fallbackPath string) (d
 		return domain.ProfileJavaRuntime{}, err
 	}
 
+	if profile.JavaMajor > requiredJava && javasvc.CompatibleMajor(profile.JavaMajor, requiredJava) {
+		requiredJava = profile.JavaMajor
+	}
 	runtime := domain.ProfileJavaRuntime{
 		ProfileID:     profile.ID,
 		RequiredMajor: requiredJava,
@@ -2629,16 +2658,20 @@ func (a *App) emitLocalServerProgress(event domain.LocalServerProgress) {
 	wailsruntime.EventsEmit(a.ctx, "server:progress", event)
 }
 
-func (a *App) streamLaunchOutput(client domain.PlayerSession, stream string, reader io.Reader) {
+func (a *App) streamLaunchOutput(client domain.PlayerSession, stream string, reader io.ReadCloser) minecraft.LaunchDiagnostics {
+	defer reader.Close()
+	var diagnostics minecraft.LaunchDiagnostics
 	scanner := bufio.NewScanner(reader)
 	scanner.Buffer(make([]byte, 0, 64*1024), 1024*1024)
 	for scanner.Scan() {
+		line := scanner.Text()
+		diagnostics.Observe(line)
 		a.emitLaunchEvent(domain.LaunchEvent{
 			ProfileID:  client.ProfileID,
 			PlayerName: client.Name,
 			Status:     domain.LaunchRunning,
 			Stream:     stream,
-			Message:    scanner.Text(),
+			Message:    line,
 			Time:       time.Now().UTC().Format(time.RFC3339),
 		})
 	}
@@ -2652,6 +2685,7 @@ func (a *App) streamLaunchOutput(client domain.PlayerSession, stream string, rea
 			Time:       time.Now().UTC().Format(time.RFC3339),
 		})
 	}
+	return diagnostics
 }
 
 func (a *App) streamLocalServerOutput(serverID string, stream string, reader io.Reader) {
@@ -2677,15 +2711,16 @@ func (a *App) streamLocalServerOutput(serverID string, stream string, reader io.
 	}
 }
 
-func (a *App) waitForLaunch(client domain.PlayerSession, command *exec.Cmd) {
+func (a *App) waitForLaunch(client domain.PlayerSession, command *exec.Cmd, stdout, stderr io.ReadCloser, log minecraft.LaunchLogs) {
+	// Drain both pipes before Wait closes them, including the last error line.
+	var streams sync.WaitGroup
+	var out, diag minecraft.LaunchDiagnostics
+	streams.Go(func() { out = a.streamLaunchOutput(client, "stdout", stdout) })
+	streams.Go(func() { diag = a.streamLaunchOutput(client, "stderr", stderr) })
+	streams.Wait()
 	err := command.Wait()
 	exitCode := command.ProcessState.ExitCode()
-	status := domain.LaunchStopped
-	message := "Minecraft process stopped"
-	if err != nil && !a.takeLaunchStopping(client.ID) {
-		status = domain.LaunchFailed
-		message = "Minecraft process failed: " + err.Error()
-	}
+	status, message, action := clientExitStatus(err, a.takeLaunchStopping(client.ID), out, diag, log)
 
 	a.releaseLaunch(client.ID)
 
@@ -2695,8 +2730,23 @@ func (a *App) waitForLaunch(client domain.PlayerSession, command *exec.Cmd) {
 		Status:     status,
 		Message:    message,
 		ExitCode:   exitCode,
+		Action:     action,
 		Time:       time.Now().UTC().Format(time.RFC3339),
 	})
+}
+
+func clientExitStatus(err error, stopping bool, stdout, stderr minecraft.LaunchDiagnostics, log minecraft.LaunchLogs) (domain.LaunchStatus, string, *domain.LaunchAction) {
+	if !stopping {
+		stderr.Merge(stdout)
+		stderr.Merge(log.Diagnostics())
+		if message := stderr.Message(err != nil); message != "" {
+			return domain.LaunchFailed, message, stderr.Action()
+		}
+		if err != nil {
+			return domain.LaunchFailed, "Minecraft process failed: " + err.Error(), nil
+		}
+	}
+	return domain.LaunchStopped, "Minecraft process stopped", nil
 }
 
 func (a *App) waitForLocalServer(serverID string, runningKey string, command *exec.Cmd, startedAt time.Time, done chan struct{}) {

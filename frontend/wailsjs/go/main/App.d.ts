@@ -118,6 +118,8 @@ export function SelectProfile(arg1:string):Promise<domain.ProfileList>;
 
 export function SendLocalServerCommand(arg1:string,arg2:string):Promise<void>;
 
+export function SetProfileJava(arg1:string,arg2:number):Promise<domain.Profile>;
+
 export function SetProfileModEnabled(arg1:string,arg2:string,arg3:boolean):Promise<domain.ModList>;
 
 export function StartLocalServer(arg1:string):Promise<domain.LocalServerRunState>;

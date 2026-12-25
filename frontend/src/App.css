@@ -3155,3 +3155,30 @@ label,
         grid-area: 2 / 1;
     }
 }
+
+.launch-failure {
+    display: grid;
+    gap: 12px;
+    overflow-wrap: anywhere;
+}
+
+.launch-failure p {
+    margin: 4px 0 0;
+}
+
+.launch-failure-actions {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+
+.launch-failure-actions button {
+    max-width: 100%;
+    white-space: normal;
+    overflow-wrap: anywhere;
+}
+
+.launch-failure-actions .dismiss {
+    margin-left: auto;
+}

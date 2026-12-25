@@ -131,6 +131,9 @@ func (s *Service) Update(id string, input domain.ProfileInput, defaults domain.M
 		}
 
 		data.Profiles[index].Name = strings.TrimSpace(input.Name)
+		if data.Profiles[index].MinecraftVersion != strings.TrimSpace(input.MinecraftVersion) {
+			data.Profiles[index].JavaMajor = 0
+		}
 		data.Profiles[index].MinecraftVersion = strings.TrimSpace(input.MinecraftVersion)
 		data.Profiles[index].Loader = normalizeLoader(input.Loader)
 		data.Profiles[index].GameDir = strings.TrimSpace(input.GameDir)
@@ -196,6 +199,22 @@ func (s *Service) Select(id string) (domain.ProfileList, error) {
 		}
 	}
 	return domain.ProfileList{}, ErrProfileNotFound
+}
+
+func (s *Service) SetJavaMajor(id string, major int) (domain.Profile, error) {
+	data, err := s.read()
+	if err != nil {
+		return domain.Profile{}, err
+	}
+	for i := range data.Profiles {
+		profile := &data.Profiles[i]
+		if profile.ID == id {
+			profile.JavaMajor = major
+			profile.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
+			return *profile, s.write(data)
+		}
+	}
+	return domain.Profile{}, ErrProfileNotFound
 }
 
 func (s *Service) SetInstallState(id string, install domain.InstallState) (domain.Profile, error) {
