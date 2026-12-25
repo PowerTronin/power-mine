@@ -32,6 +32,8 @@ export function GetProfileJavaRuntime(arg1:string):Promise<domain.ProfileJavaRun
 
 export function GetSettings():Promise<domain.Settings>;
 
+export function ImportMesa(arg1:string):Promise<boolean>;
+
 export function ImportModrinthModpack():Promise<domain.ModpackImportResult>;
 
 export function ImportProfileMod(arg1:string):Promise<domain.ModList>;

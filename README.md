@@ -81,6 +81,29 @@ Open **Logs → Launch** to review the error. Check that your graphics driver
 supports the OpenGL version required by the game. For a virtual machine, also
 check the virtual display adapter, guest driver, and 3D acceleration settings.
 
+### Software rendering on Windows x64
+
+For VMs without working OpenGL, choose **Settings → Graphics → Software
+rendering (Mesa LLVMpipe)** on the client profile. System graphics remains
+the default. No renderer is downloaded or enabled automatically.
+
+1. Install the required Java version through Power Mine. The Mesa setup uses
+   a separate copy of the managed runtime.
+2. Extract a trusted Mesa build. The Windows 10 QXL test used the
+   [Mesa 26.3.3 MinGW release](https://github.com/pal1000/mesa-dist-win/releases/tag/26.3.3).
+   Select **Choose Mesa folder** and pick the extracted `x64` directory
+   containing `opengl32.dll` and `libgallium_wgl.dll`. These libraries run
+   as native code. Checking their architecture does not verify the publisher.
+3. Click **Save**, then **Play**. F3 in a world should show `llvmpipe`.
+   Try four chunks of render distance and a 30 FPS cap to reduce CPU load.
+
+Profiles using the same managed Java build share the Mesa copy. Replacing
+its libraries affects those software-rendered profiles on the next launch.
+After a Java update, the new runtime may need Mesa setup again.
+Choose **System graphics** and **Save** to switch back. The choice applies
+to Play, local player sessions and headless client launches. It leaves
+server processes and the Windows graphics driver unchanged.
+
 ## Local multiplayer
 
 On **Home → Local multiplayer**, choose an installed client profile and a local

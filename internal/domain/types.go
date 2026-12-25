@@ -119,6 +119,9 @@ type JavaInstallProgress struct {
 }
 
 type ProfileJavaRuntime struct {
+	MesaSupported bool   `json:"mesaSupported,omitempty"`
+	MesaReady     bool   `json:"mesaReady,omitempty"`
+	Managed       bool   `json:"managed,omitempty"`
 	ProfileID     string `json:"profileId"`
 	RequiredMajor int    `json:"requiredMajor"`
 	Installed     bool   `json:"installed"`
@@ -469,26 +472,28 @@ type LocalServerEvent struct {
 }
 
 type Profile struct {
-	JavaMajor        int            `json:"javaMajor,omitempty"`
-	ID               string         `json:"id"`
-	Name             string         `json:"name"`
-	MinecraftVersion string         `json:"minecraftVersion"`
-	Loader           LoaderConfig   `json:"loader"`
-	Account          AccountConfig  `json:"account,omitempty"`
-	GameDir          string         `json:"gameDir"`
-	Memory           MemorySettings `json:"memory"`
-	Install          InstallState   `json:"install"`
-	CreatedAt        string         `json:"createdAt"`
-	UpdatedAt        string         `json:"updatedAt"`
+	SoftwareRendering bool           `json:"softwareRendering,omitempty"`
+	JavaMajor         int            `json:"javaMajor,omitempty"`
+	ID                string         `json:"id"`
+	Name              string         `json:"name"`
+	MinecraftVersion  string         `json:"minecraftVersion"`
+	Loader            LoaderConfig   `json:"loader"`
+	Account           AccountConfig  `json:"account,omitempty"`
+	GameDir           string         `json:"gameDir"`
+	Memory            MemorySettings `json:"memory"`
+	Install           InstallState   `json:"install"`
+	CreatedAt         string         `json:"createdAt"`
+	UpdatedAt         string         `json:"updatedAt"`
 }
 
 type ProfileInput struct {
-	Name             string         `json:"name"`
-	MinecraftVersion string         `json:"minecraftVersion"`
-	Loader           LoaderConfig   `json:"loader"`
-	Account          AccountConfig  `json:"account,omitempty"`
-	GameDir          string         `json:"gameDir,omitempty"`
-	Memory           MemorySettings `json:"memory"`
+	SoftwareRendering bool           `json:"softwareRendering,omitempty"`
+	Name              string         `json:"name"`
+	MinecraftVersion  string         `json:"minecraftVersion"`
+	Loader            LoaderConfig   `json:"loader"`
+	Account           AccountConfig  `json:"account,omitempty"`
+	GameDir           string         `json:"gameDir,omitempty"`
+	Memory            MemorySettings `json:"memory"`
 }
 
 type ProfileList struct {

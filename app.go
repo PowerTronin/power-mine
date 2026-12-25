@@ -459,7 +459,39 @@ func (a *App) GetProfileJavaRuntime(id string) (domain.ProfileJavaRuntime, error
 	if err != nil {
 		return domain.ProfileJavaRuntime{}, err
 	}
-	return a.profileJavaRuntime(profile, currentSettings.JavaPath)
+	status, err := a.profileJavaRuntime(profile, currentSettings.JavaPath)
+	if err != nil {
+		return status, err
+	}
+	status.MesaSupported = javasvc.MesaSupported
+	if status.MesaSupported && status.Managed {
+		_, mesaErr := a.javaService.MesaJava(status.RequiredMajor, status.JavaPath)
+		status.MesaReady = mesaErr == nil
+	}
+	return status, nil
+}
+
+// The renderer folder must be selected by the user, never supplied by a
+// profile, modpack or web view.
+func (a *App) ImportMesa(id string) (bool, error) {
+	if !javasvc.MesaSupported {
+		return false, errors.New("Mesa setup requires Windows x64")
+	}
+	status, err := a.GetProfileJavaRuntime(id)
+	if err != nil {
+		return false, err
+	}
+	if !status.Managed || !status.Installed {
+		return false, fmt.Errorf("install Java %d through Power Mine before setting up Mesa", status.RequiredMajor)
+	}
+	path, err := wailsruntime.OpenDirectoryDialog(a.ctx, wailsruntime.OpenDialogOptions{Title: "Choose the trusted Mesa x64 folder containing opengl32.dll and libgallium_wgl.dll"})
+	if err != nil || path == "" {
+		return false, err
+	}
+	if err := a.javaService.InstallMesa(status.RequiredMajor, status.JavaPath, path); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 // CheckProfileMods uses the same game directory and Java selection as Play.
@@ -2306,6 +2338,9 @@ func (a *App) launchClient(client domain.PlayerSession) (domain.LaunchState, err
 	if client.Name != "" {
 		command.Env = append(os.Environ(), fmt.Sprintf("POWER_MINE_AGENT_PORT=%d", client.AgentPort))
 	}
+	if profile.SoftwareRendering {
+		command.Env = mesaLaunchEnv(command.Environ())
+	}
 
 	stdout, err := command.StdoutPipe()
 	if err != nil {
@@ -2529,12 +2564,26 @@ func (a *App) StopLocalServer(id string) (domain.LocalServerRunState, error) {
 	}, nil
 }
 
+// Limit CPU rasterization to the game process. Keep a core for the VM
+// and its integrated server on the four-core test configuration.
+func mesaLaunchEnv(base []string) []string {
+	threads := max(1, min(3, stdruntime.NumCPU()-1))
+	return append(base, "GALLIUM_DRIVER=llvmpipe", "LIBGL_ALWAYS_SOFTWARE=true", fmt.Sprintf("LP_NUM_THREADS=%d", threads))
+}
+
 func (a *App) javaPathForProfile(profile domain.Profile, fallbackPath string) (string, int, error) {
 	runtime, err := a.profileJavaRuntime(profile, fallbackPath)
 	if err != nil {
 		return "", 0, err
 	}
 	if runtime.Installed {
+		if profile.SoftwareRendering {
+			if !javasvc.MesaSupported {
+				return "", runtime.RequiredMajor, errors.New("Mesa requires Windows x64. Select System graphics in profile settings")
+			}
+			path, err := a.javaService.MesaJava(runtime.RequiredMajor, runtime.JavaPath)
+			return path, runtime.RequiredMajor, err
+		}
 		return runtime.JavaPath, runtime.RequiredMajor, nil
 	}
 	return "", runtime.RequiredMajor, fmt.Errorf("minecraft %s requires Java %d; install Java %d from Library", profile.MinecraftVersion, runtime.RequiredMajor, runtime.RequiredMajor)
@@ -2631,6 +2680,7 @@ func (a *App) profileJavaRuntime(profile domain.Profile, fallbackPath string) (d
 	if javaPath, ok := a.javaService.InstalledTemurin(a.ctx, requiredJava); ok {
 		status := a.javaService.Validate(a.ctx, javaPath)
 		runtime.Installed = status.OK
+		runtime.Managed = true
 		runtime.JavaPath = javaPath
 		runtime.Version = status.Version
 		runtime.Message = fmt.Sprintf("Java %d runtime is installed", requiredJava)

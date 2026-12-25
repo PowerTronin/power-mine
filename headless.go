@@ -324,6 +324,9 @@ func runHeadlessLaunch(ctx context.Context, app *App, args []string) (headlessLa
 	command := exec.Command(commandSpec.JavaPath, commandSpec.Args...)
 	command.Dir = commandSpec.WorkDir
 	command.Env = headlessLaunchEnv(os.Environ())
+	if profile.SoftwareRendering {
+		command.Env = mesaLaunchEnv(command.Env)
+	}
 	command.Stdout = logFile
 	command.Stderr = logFile
 	command.Stdin = nil

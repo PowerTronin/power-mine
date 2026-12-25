@@ -161,3 +161,32 @@ func TestDeleteSelectedProfileSelectsNext(t *testing.T) {
 		t.Fatalf("selected profile = %q, want %q", list.SelectedProfileID, second.ID)
 	}
 }
+
+func TestSoftwareRenderingIsPerProfile(t *testing.T) {
+	dir := t.TempDir()
+	service := NewService(dir)
+	defaults := domain.MemorySettings{MinMB: 512, MaxMB: 2048}
+	input := domain.ProfileInput{Name: "First", MinecraftVersion: "1.20.1"}
+	first, err := service.Create(input, defaults)
+	if err != nil || first.SoftwareRendering {
+		t.Fatalf("default: %+v %v", first, err)
+	}
+	second, err := service.Create(domain.ProfileInput{Name: "Second", MinecraftVersion: input.MinecraftVersion}, defaults)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, enabled := range []bool{true, false} {
+		input.SoftwareRendering = enabled
+		if _, err := service.Update(first.ID, input, defaults); err != nil {
+			t.Fatal(err)
+		}
+		got, err := NewService(dir).Get(first.ID)
+		if err != nil || got.SoftwareRendering != enabled {
+			t.Fatalf("saved: %+v %v", got, err)
+		}
+		other, err := service.Get(second.ID)
+		if err != nil || other.SoftwareRendering {
+			t.Fatal("another profile changed")
+		}
+	}
+}

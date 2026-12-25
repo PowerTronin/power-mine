@@ -62,6 +62,10 @@ export function GetSettings() {
   return window['go']['main']['App']['GetSettings']();
 }
 
+export function ImportMesa(arg1) {
+  return window['go']['main']['App']['ImportMesa'](arg1);
+}
+
 export function ImportModrinthModpack() {
   return window['go']['main']['App']['ImportModrinthModpack']();
 }

@@ -89,12 +89,13 @@ func (s *Service) Create(input domain.ProfileInput, defaults domain.MemorySettin
 	}
 
 	profile := domain.Profile{
-		ID:               id,
-		Name:             strings.TrimSpace(input.Name),
-		MinecraftVersion: strings.TrimSpace(input.MinecraftVersion),
-		Loader:           normalizeLoader(input.Loader),
-		GameDir:          gameDir,
-		Memory:           normalizeMemory(input.Memory),
+		SoftwareRendering: input.SoftwareRendering,
+		ID:                id,
+		Name:              strings.TrimSpace(input.Name),
+		MinecraftVersion:  strings.TrimSpace(input.MinecraftVersion),
+		Loader:            normalizeLoader(input.Loader),
+		GameDir:           gameDir,
+		Memory:            normalizeMemory(input.Memory),
 		Install: domain.InstallState{
 			Status: "not-installed",
 		},
@@ -130,6 +131,7 @@ func (s *Service) Update(id string, input domain.ProfileInput, defaults domain.M
 			continue
 		}
 
+		data.Profiles[index].SoftwareRendering = input.SoftwareRendering
 		data.Profiles[index].Name = strings.TrimSpace(input.Name)
 		if data.Profiles[index].MinecraftVersion != strings.TrimSpace(input.MinecraftVersion) {
 			data.Profiles[index].JavaMajor = 0

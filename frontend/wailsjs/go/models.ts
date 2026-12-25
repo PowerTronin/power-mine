@@ -555,6 +555,7 @@ export namespace domain {
 	    }
 	}
 	export class Profile {
+	    softwareRendering?: boolean;
 	    javaMajor?: number;
 	    id: string;
 	    name: string;
@@ -573,6 +574,7 @@ export namespace domain {
 
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.softwareRendering = source["softwareRendering"];
 	        this.javaMajor = source["javaMajor"];
 	        this.id = source["id"];
 	        this.name = source["name"];
@@ -1265,6 +1267,7 @@ export namespace domain {
 	}
 
 	export class ProfileInput {
+	    softwareRendering?: boolean;
 	    name: string;
 	    minecraftVersion: string;
 	    loader: LoaderConfig;
@@ -1278,6 +1281,7 @@ export namespace domain {
 
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.softwareRendering = source["softwareRendering"];
 	        this.name = source["name"];
 	        this.minecraftVersion = source["minecraftVersion"];
 	        this.loader = this.convertValues(source["loader"], LoaderConfig);
@@ -1305,6 +1309,9 @@ export namespace domain {
 		}
 	}
 	export class ProfileJavaRuntime {
+	    mesaSupported?: boolean;
+	    mesaReady?: boolean;
+	    managed?: boolean;
 	    profileId: string;
 	    requiredMajor: number;
 	    installed: boolean;
@@ -1318,6 +1325,9 @@ export namespace domain {
 
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.mesaSupported = source["mesaSupported"];
+	        this.mesaReady = source["mesaReady"];
+	        this.managed = source["managed"];
 	        this.profileId = source["profileId"];
 	        this.requiredMajor = source["requiredMajor"];
 	        this.installed = source["installed"];

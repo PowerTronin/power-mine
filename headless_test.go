@@ -24,3 +24,14 @@ func TestQuickPlayArgs(t *testing.T) {
 		})
 	}
 }
+
+func TestMesaLaunchEnvPreservesPlayerSession(t *testing.T) {
+	original := []string{"POWER_MINE_AGENT_PORT=5555", "GALLIUM_DRIVER=other"}
+	env := envMap(mesaLaunchEnv(original))
+	if env["POWER_MINE_AGENT_PORT"] != "5555" || env["GALLIUM_DRIVER"] != "llvmpipe" || env["LIBGL_ALWAYS_SOFTWARE"] != "true" || env["LP_NUM_THREADS"] == "" {
+		t.Fatal(env)
+	}
+	if original[1] != "GALLIUM_DRIVER=other" {
+		t.Fatal("modified original environment")
+	}
+}

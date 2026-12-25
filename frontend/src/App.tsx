@@ -15,6 +15,7 @@ import {
     GetModrinthProject,
     GetProfileJavaRuntime,
     GetSettings,
+    ImportMesa,
     ImportProfileMod,
     ImportModrinthModpack,
     InstallJava,
@@ -68,7 +69,7 @@ import {
     ValidateJava
 } from "../wailsjs/go/main/App";
 import {domain} from "../wailsjs/go/models";
-import {EventsOn} from "../wailsjs/runtime/runtime";
+import {BrowserOpenURL, EventsOn} from "../wailsjs/runtime/runtime";
 
 type Screen = 'home' | 'library' | 'create' | 'account' | 'logs' | 'settings' | 'browse';
 
@@ -94,6 +95,7 @@ type AccountDraft = {
 };
 
 type ProfileSettingsDraft = {
+    softwareRendering: boolean;
     gameDir: string;
     minMB: number;
     maxMB: number;
@@ -1431,6 +1433,7 @@ function App() {
                     version: profile.loader.version ?? '',
                 },
                 gameDir: profileSettingsDraft.gameDir,
+                softwareRendering: profileSettingsDraft.softwareRendering,
                 memory: {
                     minMB: Number(profileSettingsDraft.minMB),
                     maxMB: Number(profileSettingsDraft.maxMB),
@@ -3083,6 +3086,11 @@ function App() {
                 )}
                 {settingsProfile && profileSettingsDraft && (
                     <ProfileSettingsDialog
+                        onImportMesa={async () => {
+                            if (await ImportMesa(settingsProfile.id)) {
+                                await refreshProfileJavaRuntime(settingsProfile.id);
+                            }
+                        }}
                         profile={settingsProfile}
                         onResetJava={() => selectProfileJava(settingsProfile.id, 0)}
                         draft={profileSettingsDraft}
@@ -4387,6 +4395,7 @@ function LaunchFailureBanner({
 }
 
 function ProfileSettingsDialog({
+    onImportMesa,
     profile,
     onResetJava,
     draft,
@@ -4413,6 +4422,7 @@ function ProfileSettingsDialog({
 }: {
     profile: domain.Profile;
     onResetJava: () => Promise<void>;
+    onImportMesa: () => Promise<void>;
     draft: ProfileSettingsDraft;
     javaRuntime?: domain.ProfileJavaRuntime;
     javaInstallProgress: JavaInstallProgress | null;
@@ -4446,6 +4456,7 @@ function ProfileSettingsDialog({
                     <button type="button" onClick={onClose}>Close</button>
                 </div>
                 <ProfileSettingsPanel
+                    onImportMesa={onImportMesa}
                     onResetJava={onResetJava}
                     profile={profile}
                     draft={draft}
@@ -5308,6 +5319,7 @@ function ModrinthVersionList({
 }
 
 function ProfileSettingsPanel({
+    onImportMesa,
     onResetJava,
     profile,
     draft,
@@ -5332,6 +5344,7 @@ function ProfileSettingsPanel({
     onDeleteMod
 }: {
     onResetJava: () => Promise<void>;
+    onImportMesa: () => Promise<void>;
     profile: domain.Profile;
     draft: ProfileSettingsDraft;
     javaRuntime?: domain.ProfileJavaRuntime;
@@ -5354,6 +5367,21 @@ function ProfileSettingsPanel({
     onBulkToggleMods: (profileId: string, fileNames: string[], enabled: boolean) => void;
     onDeleteMod: (profileId: string, fileName: string) => void;
 }) {
+    const [mesaBusy, setMesaBusy] = useState(false);
+    const [mesaError, setMesaError] = useState('');
+    const needsMesa = draft.softwareRendering && !javaRuntime?.mesaReady;
+    async function importMesa() {
+        setMesaError('');
+        setMesaBusy(true);
+        try {
+            await onImportMesa();
+        } catch (err) {
+            setMesaError(errorText(err));
+        } finally {
+            setMesaBusy(false);
+        }
+    }
+
     const [resetError, setResetError] = useState('');
     const [resetting, setResetting] = useState(false);
     async function resetJava() {
@@ -5375,7 +5403,7 @@ function ProfileSettingsPanel({
                     <p className="eyebrow">Profile settings</p>
                     <h3>{profile.name}</h3>
                 </div>
-                <button className="primary" type="submit">Save</button>
+                <button className="primary" type="submit" disabled={mesaBusy || needsMesa}>Save</button>
             </div>
             <label className="wide">
                 Game directory
@@ -5405,6 +5433,39 @@ function ProfileSettingsPanel({
                     onChange={(event) => onDraftChange({...draft, maxMB: Number(event.target.value)})}
                 />
             </label>
+            {(javaRuntime?.mesaSupported || profile.softwareRendering) && (
+                <div className="wide renderer-settings">
+                    <label>
+                        Graphics
+                        <select value={draft.softwareRendering ? 'mesa' : 'system'} disabled={mesaBusy}
+                            onChange={event => {
+                                setMesaError('');
+                                onDraftChange({...draft, softwareRendering: event.target.value === 'mesa'});
+                            }}>
+                            <option value="system">System graphics</option>
+                            <option value="mesa">Software rendering (Mesa LLVMpipe)</option>
+                        </select>
+                    </label>
+                    {draft.softwareRendering && <>
+                        <p>Renders on the CPU for virtual machines without OpenGL. Applies to this profile on the next launch.</p>
+                        {javaRuntime && !javaRuntime.mesaSupported ? <p role="alert">Mesa requires Windows x64. Choose System graphics.</p>
+                            : javaRuntime && !javaRuntime.managed ? (
+                                <button type="button" className="small" disabled={isJavaInstalling(javaInstallProgress)}
+                                    onClick={() => onInstallJava(javaRuntime.requiredMajor)}>Install Java {javaRuntime.requiredMajor} through Power Mine</button>
+                            ) : javaRuntime && <>
+                                {javaRuntime.mesaReady ? <p role="status">Mesa is ready for Java {javaRuntime.requiredMajor}.{!profile.softwareRendering && ' Click Save to use it.'}</p> :
+                                    <p>Select the extracted x64 folder from a trusted Mesa build. Power Mine copies opengl32.dll and libgallium_wgl.dll into a separate Java {javaRuntime.requiredMajor} runtime.</p>}
+                                <div className="launch-failure-actions">
+                                    <button type="button" className="small" disabled={mesaBusy || isJavaInstalling(javaInstallProgress)} onClick={importMesa}>
+                                        {mesaBusy ? 'Setting up Mesa…' : javaRuntime.mesaReady ? 'Replace Mesa files' : 'Choose Mesa folder'}
+                                    </button>
+                                    <button type="button" className="small" onClick={() => BrowserOpenURL('https://github.com/pal1000/mesa-dist-win/releases/tag/26.3.3')}>Mesa builds ↗</button>
+                                </div>
+                            </>}
+                        {mesaError && <p role="alert">{mesaError}</p>}
+                    </>}
+                </div>
+            )}
             <dl className="detail-grid settings-details wide">
                 <div>
                     <dt>Minecraft</dt>
@@ -7324,6 +7385,7 @@ function settingsDraft(settings: domain.Settings): SettingsDraft {
 
 function profileSettingsDraftFrom(profile: domain.Profile): ProfileSettingsDraft {
     return {
+        softwareRendering: !!profile.softwareRendering,
         gameDir: profile.gameDir,
         minMB: profile.memory.minMB,
         maxMB: profile.memory.maxMB,

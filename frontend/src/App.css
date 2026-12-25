@@ -3219,3 +3219,19 @@ label,
 .mod-review [role="alert"] {
     color: var(--pc-warning);
 }
+
+.renderer-settings {
+    display: grid;
+    gap: 10px;
+    min-width: 0;
+}
+
+.renderer-settings p {
+    margin: 0;
+    line-height: 1.5;
+    overflow-wrap: anywhere;
+}
+
+.renderer-settings [role="alert"] {
+    color: var(--pc-warning);
+}
