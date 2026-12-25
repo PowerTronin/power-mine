@@ -16,6 +16,35 @@ the launcher retries, up to three attempts in total. If the server ignores the
 requested byte range, the launcher starts the file again. Power Mine verifies
 the complete archive's size and SHA-256 before extraction.
 
+## Checking mods before launch
+
+Before **Play** or **Join server**, the desktop launcher reads enabled client
+JARs for Fabric, Quilt, Forge and NeoForge. It checks declared loader and
+version requirements, duplicate IDs, required dependencies and explicit
+conflicts. It uses the selected Java runtime and, for returning local players,
+the player's own mods folder. The check runs locally and leaves files intact.
+
+If there are issues, review the file names, choose **Manage mods** or search
+for a missing dependency on Modrinth. **Cancel** stops the launch. **Launch
+anyway** bypasses the warning once. Existing player folders are independent
+of the profile, so their warnings show the folder to inspect.
+
+Choose **Review missing mods** to look up missing IDs on Modrinth. Review the
+destination, versions, file sizes and skipped IDs before choosing **Install**.
+The preview includes required libraries and downloads no JARs. It matches
+project slugs to mod IDs, treating underscores and hyphens alike. Ambiguous
+matches and disabled mods need manual review. Each batch covers up to 32 files.
+
+After confirmation, the launcher checks the size, checksum and mod metadata
+of the staged files. It rejects new conflicts and leaves existing files in
+place. The launcher checks the mods folder again and waits for **Launch**.
+For returning players the installation applies only to their own copy.
+
+The check understands common numeric constraints and Maven ranges. It skips
+unknown version expressions and cannot detect every runtime conflict.
+Bundled providers are indexed up to three levels and 32 MiB per outer JAR.
+Vanilla and headless launches keep their existing behavior.
+
 ## Diagnosing a client crash
 
 The desktop launcher looks for common errors in the game output, new lines

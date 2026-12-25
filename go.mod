@@ -3,6 +3,7 @@ module power-mine
 go 1.25.0
 
 require (
+	github.com/pelletier/go-toml/v2 v2.2.2
 	github.com/wailsapp/wails/v2 v2.15.0
 	golang.org/x/sys v0.46.0
 )

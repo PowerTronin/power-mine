@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"power-mine/internal/account"
 	"power-mine/internal/domain"
 )
 
@@ -97,5 +98,39 @@ func TestPlayerDirectorySeedsModsOnceWithoutSaves(t *testing.T) {
 		if data, err := os.ReadFile(mod); err != nil || string(data) != player {
 			t.Fatalf("overwrote %s changes", player)
 		}
+	}
+}
+
+func TestModCheckUsesPlayerCopy(t *testing.T) {
+	a := NewApp()
+	a.initServices(t.Context(), t.TempDir())
+	p, err := a.CreateProfile(domain.ProfileInput{Name: "Client", MinecraftVersion: "1.20.1", Loader: domain.LoaderConfig{Type: domain.LoaderFabric, Version: "0.16.0"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.SaveSettings(domain.Settings{JavaPath: filepath.Join(t.TempDir(), "missing-java"), Account: account.Default()}); err != nil {
+		t.Fatal(err)
+	}
+	mods := filepath.Join(p.GameDir, "mods")
+	if err := os.MkdirAll(mods, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(mods, "broken.jar"), []byte("not an archive"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(a.dataDir, "players", p.ID, account.OfflineUUID("Alex"))
+	check, err := a.CheckProfileMods(p.ID, "Alex")
+	if err != nil || check.PlayerCopy || len(check.Issues) != 1 || check.ModsDir != mods {
+		t.Fatalf("first launch %+v, %v", check, err)
+	}
+	if _, err := os.Stat(dir); !os.IsNotExist(err) {
+		t.Fatal("check created a player directory")
+	}
+	if err := os.MkdirAll(dir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	check, err = a.CheckProfileMods(p.ID, "Alex")
+	if err != nil || !check.PlayerCopy || len(check.Issues) != 0 || check.ModsDir != filepath.Join(dir, "mods") {
+		t.Fatalf("player copy %+v, %v", check, err)
 	}
 }

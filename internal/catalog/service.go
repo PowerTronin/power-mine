@@ -31,6 +31,7 @@ const (
 
 type Service struct {
 	client             *http.Client
+	downloadClient     *http.Client
 	versionManifestURL string
 	fabricLoadersURL   string
 	quiltLoadersURL    string
@@ -42,7 +43,9 @@ type Service struct {
 
 func NewService(dataDirs ...string) *Service {
 	service := &Service{
-		client:             &http.Client{Timeout: 15 * time.Second},
+		client: &http.Client{Timeout: 15 * time.Second},
+		// Client.Timeout includes reading the entire JAR, even while bytes arrive.
+		downloadClient:     &http.Client{Timeout: 5 * time.Minute},
 		versionManifestURL: versionManifestURL,
 		fabricLoadersURL:   fabricLoadersURL,
 		quiltLoadersURL:    quiltLoadersURL,
@@ -936,7 +939,8 @@ func (s *Service) OpenDownload(ctx context.Context, rawURL string) (io.ReadClose
 	if err != nil {
 		return nil, err
 	}
-	response, err := s.client.Do(request)
+	request.Header.Set("Accept", "*/*")
+	response, err := s.downloadClient.Do(request)
 	if err != nil {
 		return nil, err
 	}

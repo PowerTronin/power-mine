@@ -285,18 +285,18 @@ func (s *Service) RecordModrinthInstall(profile domain.Profile, result domain.Mo
 		InstalledAt:   time.Now().UTC().Format(time.RFC3339),
 	}
 
-	replaced := false
+	manifest.upsert(record)
+	return s.writeModrinthManifest(profile, manifest)
+}
+
+func (manifest *modrinthManifest) upsert(record modrinthInstallRecord) {
 	for index := range manifest.Installations {
 		if manifest.Installations[index].ProjectID == record.ProjectID {
 			manifest.Installations[index] = record
-			replaced = true
-			break
+			return
 		}
 	}
-	if !replaced {
-		manifest.Installations = append(manifest.Installations, record)
-	}
-	return s.writeModrinthManifest(profile, manifest)
+	manifest.Installations = append(manifest.Installations, record)
 }
 
 func (s *Service) ModrinthInstalledProjectIDs(profile domain.Profile) ([]string, error) {

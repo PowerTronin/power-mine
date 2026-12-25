@@ -4,6 +4,8 @@ import {domain} from '../models';
 
 export function AppInfo():Promise<domain.AppInfo>;
 
+export function CheckProfileMods(arg1:string,arg2:string):Promise<domain.ModCheck>;
+
 export function CreateLocalServer(arg1:domain.LocalServerInput):Promise<domain.LocalServer>;
 
 export function CreateProfile(arg1:domain.ProfileInput):Promise<domain.Profile>;
@@ -37,6 +39,8 @@ export function ImportProfileMod(arg1:string):Promise<domain.ModList>;
 export function InstallJava(arg1:number):Promise<domain.JavaStatus>;
 
 export function InstallLocalServer(arg1:string):Promise<domain.LocalServer>;
+
+export function InstallMissingMods(arg1:string):Promise<void>;
 
 export function InstallModrinthMod(arg1:string,arg2:string):Promise<domain.ModrinthInstallResult>;
 
@@ -87,6 +91,8 @@ export function OpenLocalServerTerminal(arg1:string):Promise<void>;
 export function OpenProfileLogsFolder(arg1:string):Promise<void>;
 
 export function OpenProfileModsFolder(arg1:string):Promise<void>;
+
+export function PlanMissingMods(arg1:string,arg2:string):Promise<domain.DependencyPlan>;
 
 export function PlanModrinthDelete(arg1:string,arg2:string):Promise<domain.ModrinthDeletePlan>;
 

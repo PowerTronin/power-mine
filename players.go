@@ -103,15 +103,22 @@ func (a *App) configurePlayer(client domain.PlayerSession, profile *domain.Profi
 	options.Account = account.Normalize(domain.AccountConfig{Mode: domain.AccountOffline, OfflineName: client.Name})
 	options.ExtraGameArgs = args
 	options.NativeInstance = options.Account.OfflineUUID
-	if !filepath.IsLocal(profile.ID) || filepath.Base(profile.ID) != profile.ID || profile.ID == "." {
-		return fmt.Errorf("invalid profile ID")
+	gameDir, err := a.playerDirectory(profile.ID, options.Account.OfflineUUID)
+	if err != nil {
+		return err
 	}
-	gameDir := filepath.Join(a.dataDir, "players", profile.ID, options.Account.OfflineUUID)
 	if err := preparePlayerDirectory(profile.GameDir, gameDir); err != nil {
 		return err
 	}
 	profile.GameDir = gameDir
 	return nil
+}
+
+func (a *App) playerDirectory(profileID, uuid string) (string, error) {
+	if !filepath.IsLocal(profileID) || filepath.Base(profileID) != profileID || profileID == "." {
+		return "", fmt.Errorf("invalid profile ID")
+	}
+	return filepath.Join(a.dataDir, "players", profileID, uuid), nil
 }
 
 // The server process is visible before Java has opened its game port.

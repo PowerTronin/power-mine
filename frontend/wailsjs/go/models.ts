@@ -30,6 +30,64 @@ export namespace domain {
 	        this.version = source["version"];
 	    }
 	}
+	export class DependencyFile {
+	    projectId: string;
+	    title: string;
+	    author?: string;
+	    version: string;
+	    fileName: string;
+	    size: number;
+
+	    static createFrom(source: any = {}) {
+	        return new DependencyFile(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.projectId = source["projectId"];
+	        this.title = source["title"];
+	        this.author = source["author"];
+	        this.version = source["version"];
+	        this.fileName = source["fileName"];
+	        this.size = source["size"];
+	    }
+	}
+	export class DependencyPlan {
+	    token: string;
+	    modsDir: string;
+	    files: DependencyFile[];
+	    skipped: string[];
+
+	    static createFrom(source: any = {}) {
+	        return new DependencyPlan(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.token = source["token"];
+	        this.modsDir = source["modsDir"];
+	        this.files = this.convertValues(source["files"], DependencyFile);
+	        this.skipped = source["skipped"];
+	    }
+
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
 	export class GameLogContent {
 	    profileId: string;
 	    fileName: string;
@@ -365,6 +423,56 @@ export namespace domain {
 	    }
 	}
 
+	export class ModIssue {
+	    fileName: string;
+	    message: string;
+	    missingId?: string;
+
+	    static createFrom(source: any = {}) {
+	        return new ModIssue(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.fileName = source["fileName"];
+	        this.message = source["message"];
+	        this.missingId = source["missingId"];
+	    }
+	}
+	export class ModCheck {
+	    modsDir: string;
+	    playerCopy: boolean;
+	    issues: ModIssue[];
+
+	    static createFrom(source: any = {}) {
+	        return new ModCheck(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.modsDir = source["modsDir"];
+	        this.playerCopy = source["playerCopy"];
+	        this.issues = this.convertValues(source["issues"], ModIssue);
+	    }
+
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
 	export class ModFile {
 	    fileName: string;
 	    displayName: string;
@@ -389,6 +497,7 @@ export namespace domain {
 	        this.sha1 = source["sha1"];
 	    }
 	}
+
 	export class ModList {
 	    profileId: string;
 	    modsDir: string;

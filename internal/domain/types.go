@@ -513,3 +513,32 @@ type ModpackExportResult struct {
 	FilesExported     int    `json:"filesExported"`
 	OverridesExported int    `json:"overridesExported"`
 }
+
+// ModCheck is a read-only snapshot of the mods the next desktop launch will use.
+type ModCheck struct {
+	ModsDir    string     `json:"modsDir"`
+	PlayerCopy bool       `json:"playerCopy"`
+	Issues     []ModIssue `json:"issues"`
+}
+
+type ModIssue struct {
+	FileName  string `json:"fileName"`
+	Message   string `json:"message"`
+	MissingID string `json:"missingId,omitempty"`
+}
+
+type DependencyPlan struct {
+	Token   string           `json:"token"`
+	ModsDir string           `json:"modsDir"`
+	Files   []DependencyFile `json:"files"`
+	Skipped []string         `json:"skipped"`
+}
+
+type DependencyFile struct {
+	ProjectID string `json:"projectId"`
+	Title     string `json:"title"`
+	Author    string `json:"author,omitempty"`
+	Version   string `json:"version"`
+	FileName  string `json:"fileName"`
+	Size      int64  `json:"size"`
+}

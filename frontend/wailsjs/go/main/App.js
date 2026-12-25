@@ -6,6 +6,10 @@ export function AppInfo() {
   return window['go']['main']['App']['AppInfo']();
 }
 
+export function CheckProfileMods(arg1, arg2) {
+  return window['go']['main']['App']['CheckProfileMods'](arg1, arg2);
+}
+
 export function CreateLocalServer(arg1) {
   return window['go']['main']['App']['CreateLocalServer'](arg1);
 }
@@ -72,6 +76,10 @@ export function InstallJava(arg1) {
 
 export function InstallLocalServer(arg1) {
   return window['go']['main']['App']['InstallLocalServer'](arg1);
+}
+
+export function InstallMissingMods(arg1) {
+  return window['go']['main']['App']['InstallMissingMods'](arg1);
 }
 
 export function InstallModrinthMod(arg1, arg2) {
@@ -172,6 +180,10 @@ export function OpenProfileLogsFolder(arg1) {
 
 export function OpenProfileModsFolder(arg1) {
   return window['go']['main']['App']['OpenProfileModsFolder'](arg1);
+}
+
+export function PlanMissingMods(arg1, arg2) {
+  return window['go']['main']['App']['PlanMissingMods'](arg1, arg2);
 }
 
 export function PlanModrinthDelete(arg1, arg2) {

@@ -3,12 +3,42 @@ package catalog
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"power-mine/internal/domain"
 )
+
+func TestModrinthDownloadOutlivesMetadataTimeout(t *testing.T) {
+	service := NewService()
+	service.client.Timeout = 10 * time.Millisecond
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		w.(http.Flusher).Flush()
+		time.Sleep(3 * service.client.Timeout)
+		_, _ = io.WriteString(w, "file contents")
+	}))
+	defer server.Close()
+
+	body, err := service.OpenDownload(t.Context(), server.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer body.Close()
+	data, err := io.ReadAll(body)
+	if err != nil || string(data) != "file contents" {
+		t.Fatalf("download interrupted: %q, %v", data, err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := service.OpenDownload(ctx, server.URL); !errors.Is(err, context.Canceled) {
+		t.Fatalf("expected canceled download, got %v", err)
+	}
+}
 
 func TestSearchModrinthModsUsesProfileFacets(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {

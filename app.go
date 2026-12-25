@@ -66,6 +66,9 @@ type App struct {
 	nativeWindows     map[string]*nativeWindowProcess
 	startupErr        error
 	headless          bool
+
+	dependencyMu        sync.Mutex
+	pendingDependencies *pendingDependencies
 }
 
 const (
@@ -457,6 +460,100 @@ func (a *App) GetProfileJavaRuntime(id string) (domain.ProfileJavaRuntime, error
 		return domain.ProfileJavaRuntime{}, err
 	}
 	return a.profileJavaRuntime(profile, currentSettings.JavaPath)
+}
+
+// CheckProfileMods uses the same game directory and Java selection as Play.
+// A first-time multiplayer client inherits the profile's mods on launch.
+func (a *App) CheckProfileMods(id, playerName string) (domain.ModCheck, error) {
+	profile, javaVersion, playerCopy, err := a.modCheckTarget(id, playerName)
+	if err != nil {
+		return domain.ModCheck{}, err
+	}
+	report, err := a.modsService.Check(profile, javaVersion)
+	report.PlayerCopy = playerCopy
+	return report, err
+}
+
+func (a *App) modCheckTarget(id, playerName string) (domain.Profile, string, bool, error) {
+	if err := a.ensureReady(); err != nil {
+		return domain.Profile{}, "", false, err
+	}
+	profile, err := a.profileService.Get(id)
+	if err != nil {
+		return domain.Profile{}, "", false, err
+	}
+	if profile.Loader.Type == domain.LoaderVanilla {
+		return profile, "", false, nil
+	}
+	playerCopy := false
+	if playerName != "" {
+		if err := account.Validate(domain.AccountConfig{Mode: domain.AccountOffline, OfflineName: playerName}); err != nil {
+			return domain.Profile{}, "", false, err
+		}
+		dir, err := a.playerDirectory(id, account.OfflineUUID(strings.TrimSpace(playerName)))
+		if err != nil {
+			return domain.Profile{}, "", false, err
+		}
+		if info, err := os.Stat(dir); err == nil && info.IsDir() {
+			profile.GameDir = dir
+			playerCopy = true
+		} else if err != nil && !os.IsNotExist(err) {
+			return domain.Profile{}, "", false, err
+		}
+	}
+	settings, err := a.settingsService.Get()
+	if err != nil {
+		return domain.Profile{}, "", false, err
+	}
+	runtime, err := a.profileJavaRuntime(profile, settings.JavaPath)
+	if err != nil {
+		return domain.Profile{}, "", false, err
+	}
+	javaVersion := runtime.Version
+	if strings.HasPrefix(javaVersion, "1.8.") {
+		javaVersion = "8"
+	}
+	return profile, javaVersion, playerCopy, nil
+}
+
+type pendingDependencies struct {
+	token, id, player string
+	batch             *mods.DependencyBatch
+}
+
+func (a *App) PlanMissingMods(id, player string) (domain.DependencyPlan, error) {
+	a.dependencyMu.Lock()
+	defer a.dependencyMu.Unlock()
+	a.pendingDependencies = nil
+	profile, java, _, err := a.modCheckTarget(id, player)
+	if err != nil {
+		return domain.DependencyPlan{}, err
+	}
+	ctx, cancel := context.WithTimeout(a.ctx, time.Minute)
+	defer cancel()
+	plan, batch, err := a.modsService.PlanDependencies(ctx, a.catalogService, profile, java)
+	if err == nil && len(plan.Files) > 0 {
+		plan.Token = rand.Text()
+		a.pendingDependencies = &pendingDependencies{token: plan.Token, id: id, player: player, batch: batch}
+	}
+	return plan, err
+}
+
+func (a *App) InstallMissingMods(token string) error {
+	a.dependencyMu.Lock()
+	defer a.dependencyMu.Unlock()
+	pending := a.pendingDependencies
+	if pending == nil || token != pending.token {
+		return errors.New("review dependencies again before installing")
+	}
+	a.pendingDependencies = nil
+	profile, java, _, err := a.modCheckTarget(pending.id, pending.player)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(a.ctx, 5*time.Minute)
+	defer cancel()
+	return a.modsService.InstallDependencies(ctx, a.catalogService, profile, java, pending.batch)
 }
 
 func (a *App) ListProfileMods(id string) (domain.ModList, error) {

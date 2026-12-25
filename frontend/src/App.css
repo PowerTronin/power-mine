@@ -3182,3 +3182,40 @@ label,
 .launch-failure-actions .dismiss {
     margin-left: auto;
 }
+
+.mod-review {
+    color: var(--pc-text);
+    width: min(660px, calc(100vw - 48px));
+    overflow-wrap: anywhere;
+}
+
+.mod-review::backdrop {
+    background: rgb(0 0 0 / 75%);
+}
+
+.mod-review ul {
+    list-style: none;
+    padding: 0;
+    margin: 0;
+    overflow-y: auto;
+    max-height: 48vh;
+}
+
+.mod-review li {
+    padding: 12px;
+    background: var(--pc-surface);
+    border-left: 3px solid var(--pc-warning);
+}
+
+.mod-review li + li,
+.mod-review li button {
+    margin-top: 8px;
+}
+
+.mod-review li.mod-download {
+    border-left-color: var(--pc-text);
+}
+
+.mod-review [role="alert"] {
+    color: var(--pc-warning);
+}

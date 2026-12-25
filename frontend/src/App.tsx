@@ -2,6 +2,7 @@ import {lazy, Suspense, useEffect, useMemo, useRef, useState, type FormEvent} fr
 import './App.css';
 import {
     AppInfo,
+    CheckProfileMods,
     CreateLocalServer,
     CreateProfile,
     DeleteProfile,
@@ -17,6 +18,7 @@ import {
     ImportProfileMod,
     ImportModrinthModpack,
     InstallJava,
+    InstallMissingMods,
     InstallLocalServer,
     InstallModrinthModFiles,
     InstallModrinthModVersionFiles,
@@ -38,6 +40,7 @@ import {
     OpenLocalServerTerminal,
     OpenProfileModsFolder,
     OpenProfileLogsFolder,
+    PlanMissingMods,
     PlanModrinthInstall,
     PlanModrinthInstallVersion,
     PlanModrinthDelete,
@@ -155,6 +158,13 @@ type LaunchAction =
     | {kind: 'java'; javaMajor?: number}
     | {kind: 'searchMod'; modId: string};
 
+type ModReview = {
+    profile: domain.Profile;
+    player: string;
+    report: domain.ModCheck;
+    resolve: (proceed: boolean) => void;
+};
+
 type LaunchEvent = {
     action?: LaunchAction;
     playerName?: string;
@@ -254,6 +264,9 @@ function App() {
     const [profileModLists, setProfileModLists] = useState<Record<string, domain.ModList>>({});
     const [profileGameLogLists, setProfileGameLogLists] = useState<Record<string, domain.GameLogList>>({});
     const [profileGameLogContents, setProfileGameLogContents] = useState<Record<string, domain.GameLogContent>>({});
+    const checkingMods = useRef(false);
+    const [checkingName, setCheckingName] = useState('');
+    const [modReview, setModReview] = useState<ModReview | null>(null);
     const [launchFailure, setLaunchFailure] = useState<LaunchEvent | null>(null);
     const [applyingJava, setApplyingJava] = useState(false);
     const [launchStates, setLaunchStates] = useState<Record<string, LaunchState>>({});
@@ -2407,7 +2420,32 @@ function App() {
         }
     }
 
+    async function checkMods(id: string, player = '') {
+        const profile = profiles.find(item => item.id === id);
+        if (!profile || profile.loader.type === 'vanilla') return true;
+        if (checkingMods.current) return false;
+        checkingMods.current = true;
+        setCheckingName(profile.name);
+        try {
+            let report: domain.ModCheck;
+            try {
+                report = await CheckProfileMods(id, player);
+            } catch (err) {
+                report = new domain.ModCheck({issues: [{fileName: 'Check unavailable', message: errorText(err)}]});
+            }
+            if (!report.issues.length) return true;
+            appendLog({level: 'error', source: 'Mod check', profileId: id,
+                message: report.issues.map(issue => `${issue.fileName}: ${issue.message}`).join('\n')});
+            return await new Promise<boolean>(resolve => setModReview({profile, player, report, resolve}));
+        } finally {
+            checkingMods.current = false;
+            setCheckingName('');
+            setModReview(null);
+        }
+    }
+
     async function launchProfile(id: string) {
+        if (!await checkMods(id)) return;
         try {
             setError('');
             setMessage('');
@@ -2658,6 +2696,7 @@ function App() {
                         onInstallProfile={installProfile}
                         onRepairProfile={repairProfile}
                         onInstallJava={installJava}
+                        onCheckMods={checkMods}
                         onLaunchProfile={launchProfile}
                         onOpenBrowse={(profileId) => {
                             setBrowseProfileId(profileId);
@@ -3085,6 +3124,27 @@ function App() {
                         onOpenTerminal={openLocalServerTerminal}
                     />
                 )}
+                {checkingName && !modReview && (
+                    <div className="modal-backdrop" role="status">
+                        <div className="confirm-dialog">Checking mods for {checkingName}…</div>
+                    </div>
+                )}
+                {modReview && (
+                    <ModReviewDialog review={modReview}
+                        onInstalled={(count, playerCopy) => {
+                            const profileId = modReview.profile.id;
+                            appendLog({level: 'success', source: 'Modrinth', profileId,
+                                message: `Installed ${count} missing mod(s) for ${playerCopy ? modReview.player : modReview.profile.name}.`});
+                            if (!playerCopy) {
+                                void refreshProfileMods(profileId);
+                                void refreshInstalledModrinthProjects(profileId);
+                                void refreshModrinthUpdates(profileId);
+                            }
+                        }}
+                        onManage={() => openProfileSettings(modReview.profile, 'mods')}
+                        onSearch={id => void browseProfileMod(modReview.profile.id, '', id)}
+                    />
+                )}
                 {pendingModrinthInstall && (
                     <ModrinthDependencyConfirmDialog
                         plan={pendingModrinthInstall}
@@ -3214,7 +3274,7 @@ function VersionPicker({
 
 function LocalPlayersPanel({
     players, profiles, profile, servers, server, run, startReason, playReason, defaultName,
-    onProfile, onServer, onStart, onLogs
+    onProfile, onServer, onStart, onLogs, onCheckMods
 }: {
     players: domain.PlayerSession[];
     profiles: domain.Profile[];
@@ -3225,6 +3285,7 @@ function LocalPlayersPanel({
     startReason: string | null;
     playReason: string | null;
     defaultName: string;
+    onCheckMods: (id: string, player: string) => Promise<boolean>;
     onProfile: (id: string) => void;
     onServer: (id: string) => void;
     onStart: (id: string) => void;
@@ -3248,11 +3309,11 @@ function LocalPlayersPanel({
         playReason || (!/^[A-Za-z0-9_]{3,16}$/.test(name.trim()) ? 'Use 3–16 letters, numbers or underscores.' :
             taken(name.trim()) ? 'This player is already running.' : '');
 
-    async function perform(key: string, action: () => Promise<void>) {
+    async function perform(key: string, action: () => Promise<void | false>) {
         setBusy(key);
         setError('');
         try {
-            await action();
+            if (await action() === false) return;
             if (key === 'join') setDraft(null);
         } catch (err) {
             setError(errorText(err));
@@ -3273,7 +3334,10 @@ function LocalPlayersPanel({
             <form className="player-controls" onSubmit={event => {
                 event.preventDefault();
                 if (server && profile && !reason && !busy) {
-                    void perform('join', () => LaunchPlayer(profile.id, server.id, name.trim()));
+                    void perform('join', async () => {
+                        if (!await onCheckMods(profile.id, name.trim())) return false;
+                        await LaunchPlayer(profile.id, server.id, name.trim());
+                    });
                 }
             }}>
                 <label>Local server
@@ -3365,6 +3429,7 @@ function HomePanel({
     onOpenBrowse,
     onOpenCreate,
     onOpenProfileSettings,
+    onCheckMods,
     onOpenLogs
 }: {
     profiles: domain.Profile[];
@@ -3404,6 +3469,7 @@ function HomePanel({
     onOpenBrowse: (profileId: string) => void;
     onOpenCreate: () => void;
     onOpenProfileSettings: (profile: domain.Profile) => void;
+    onCheckMods: (id: string, player: string) => Promise<boolean>;
     onOpenLogs: () => void;
 }) {
     const [players, setPlayers] = useState<domain.PlayerSession[]>([]);
@@ -3517,7 +3583,7 @@ function HomePanel({
                 playReason={playDisabledReason(selectedProfile, undefined, selectedJavaRuntime)}
                 defaultName={account.offlineName}
                 onProfile={onSelectProfile} onServer={onSelectLocalServer}
-                onStart={onStartLocalServer} onLogs={onOpenLogs}
+                onStart={onStartLocalServer} onLogs={onOpenLogs} onCheckMods={onCheckMods}
             />
 
             <div className="stats-row home-stats">
@@ -4137,6 +4203,125 @@ function ProfileDetail({
                 {playReason && <p className="action-hint">{playReason}</p>}
             </div>
         </section>
+    );
+}
+
+function ModReviewDialog({review, onManage, onSearch, onInstalled}: {
+    review: ModReview;
+    onManage: () => void;
+    onSearch: (id: string) => void;
+    onInstalled: (count: number, playerCopy: boolean) => void;
+}) {
+    const {profile, player, resolve} = review;
+    const [report, setReport] = useState(review.report);
+    const [plan, setPlan] = useState<domain.DependencyPlan | null>(null);
+    const [busy, setBusy] = useState<'review' | 'install' | null>(null);
+    const [error, setError] = useState('');
+    const [notice, setNotice] = useState('');
+    const dialog = useRef<HTMLDialogElement>(null);
+    useEffect(() => {
+        const element = dialog.current!;
+        element.showModal();
+        return () => element.close();
+    }, []);
+
+    async function preview() {
+        setBusy('review');
+        setError('');
+        setNotice('');
+        try {
+            setPlan(await PlanMissingMods(profile.id, player));
+        } catch (err) {
+            setError(errorText(err));
+        } finally {
+            setBusy(null);
+        }
+    }
+
+    async function install() {
+        if (!plan?.token || busy) return;
+        setBusy('install');
+        try {
+            await InstallMissingMods(plan.token);
+            onInstalled(plan.files.length, report.playerCopy);
+            setNotice(`Installed ${plan.files.length} ${plan.files.length === 1 ? 'mod' : 'mods'}.`);
+        } catch (err) {
+            setError(errorText(err));
+        }
+        try {
+            setReport(await CheckProfileMods(profile.id, player));
+        } catch (err) {
+            setReport(new domain.ModCheck({...report, issues: [{fileName: 'Check unavailable', message: errorText(err)}]}));
+        } finally {
+            setPlan(null);
+            setBusy(null);
+        }
+    }
+
+    const ready = !report.issues.length;
+    const missing = report.issues.some(issue => issue.missingId);
+    return (
+        <dialog ref={dialog} className="confirm-dialog mod-review" aria-labelledby="mod-review-title"
+            onCancel={event => {
+                if (busy === 'install') event.preventDefault();
+                else resolve(false);
+            }}>
+            <div>
+                <p className="eyebrow">{profile.name}{player && ` / ${player}`}</p>
+                <h2 id="mod-review-title">{plan ? 'Review Modrinth downloads' : ready ? 'Mod check passed' : 'Check mods before launch'}</h2>
+                <p>{profileSubtitle(profile)} · {plan
+                    ? formatBytes(plan.files.reduce((sum, file) => sum + file.size, 0))
+                    : `${report.issues.length} ${report.issues.length === 1 ? 'issue' : 'issues'}`}</p>
+                {plan ? <p>Install in {plan.modsDir}</p> :
+                    report.playerCopy && <p>This player uses a separate mods folder. Check {report.modsDir}</p>}
+                {notice && <p role="status">{notice}</p>}
+                {error && <p role="alert">{error}</p>}
+            </div>
+            {plan ? <>
+                <ul>
+                    {plan.files.map(file => (
+                        <li key={file.projectId} className="mod-download">
+                            <strong>{file.title} · {file.version}</strong>
+                            <p>{file.author && `By ${file.author} · `}Modrinth {file.projectId}</p>
+                            <p>{file.fileName} · {formatBytes(file.size)}</p>
+                        </li>
+                    ))}
+                    {plan.skipped.map((reason, index) => <li key={index}>Skipped — {reason}</li>)}
+                    {!plan.files.length && !plan.skipped.length && <li>No missing dependencies found.</li>}
+                </ul>
+                <div className="launch-failure-actions">
+                    <button type="button" disabled={!!busy} onClick={() => setPlan(null)}>Back</button>
+                    {!!plan.files.length && <button className="primary" type="button" disabled={!!busy} onClick={install}>
+                        {busy ? 'Installing…' : `Install ${plan.files.length} ${plan.files.length === 1 ? 'mod' : 'mods'}`}
+                    </button>}
+                </div>
+            </> : <>
+                {!ready && <ul>
+                    {report.issues.map((issue, index) => (
+                        <li key={index}>
+                            <strong>{issue.fileName}</strong>
+                            <p>{issue.message}</p>
+                            {issue.missingId && !report.playerCopy && (
+                                <button type="button" className="small" disabled={!!busy} onClick={() => {
+                                    resolve(false);
+                                    onSearch(issue.missingId!);
+                                }}>Find {issue.missingId} on Modrinth</button>
+                            )}
+                        </li>
+                    ))}
+                </ul>}
+                <div className="launch-failure-actions">
+                    <button type="button" onClick={() => resolve(false)}>Cancel</button>
+                    {missing && <button className="primary" type="button" disabled={!!busy} onClick={preview}>
+                        {busy ? 'Searching Modrinth…' : 'Review missing mods'}
+                    </button>}
+                    {!ready && !report.playerCopy && <button type="button" disabled={!!busy}
+                        onClick={() => { resolve(false); onManage(); }}>Manage mods</button>}
+                    <button className={ready ? 'primary' : 'dismiss'} type="button" disabled={!!busy}
+                        onClick={() => resolve(true)}>{ready ? 'Launch' : 'Launch anyway'}</button>
+                </div>
+            </>}
+        </dialog>
     );
 }
 
