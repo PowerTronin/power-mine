@@ -389,12 +389,13 @@ type LaunchState struct {
 }
 
 type PlayerSession struct {
-	ID        string       `json:"id"`
-	ProfileID string       `json:"profileId"`
-	ServerID  string       `json:"serverId"`
-	Name      string       `json:"name"`
-	AgentPort int          `json:"agentPort"`
-	Status    LaunchStatus `json:"status"`
+	LaunchMessage string       `json:"launchMessage,omitempty"`
+	ID            string       `json:"id"`
+	ProfileID     string       `json:"profileId"`
+	ServerID      string       `json:"serverId"`
+	Name          string       `json:"name"`
+	AgentPort     int          `json:"agentPort"`
+	Status        LaunchStatus `json:"status"`
 }
 
 // LaunchAction carries only structured parameters for the desktop UI.
@@ -406,6 +407,7 @@ type LaunchAction struct {
 }
 
 type LaunchEvent struct {
+	Stage      string        `json:"stage,omitempty"`
 	Action     *LaunchAction `json:"action,omitempty"`
 	PlayerName string        `json:"playerName,omitempty"`
 	ProfileID  string        `json:"profileId"`

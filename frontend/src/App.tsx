@@ -155,8 +155,10 @@ type LauncherLog = {
     serverId?: string;
 };
 
+type SettingsFocus = 'memory' | 'mods' | 'java' | 'graphics';
+
 type LaunchAction =
-    | {kind: 'memory' | 'mods'}
+    | {kind: 'memory' | 'mods' | 'graphics'}
     | {kind: 'java'; javaMajor?: number}
     | {kind: 'searchMod'; modId: string};
 
@@ -167,7 +169,10 @@ type ModReview = {
     resolve: (proceed: boolean) => void;
 };
 
+type LaunchStage = 'java' | 'player' | 'files' | 'client' | 'graphics' | 'resources' | 'window' | 'unconfirmed';
+
 type LaunchEvent = {
+    stage?: LaunchStage;
     action?: LaunchAction;
     playerName?: string;
     profileId: string;
@@ -179,6 +184,7 @@ type LaunchEvent = {
 };
 
 type LaunchState = {
+    stage?: LaunchStage;
     profileId: string;
     status: 'starting' | 'running' | 'stopped' | 'failed';
     message: string;
@@ -261,7 +267,8 @@ function App() {
     const [neoForgeLoaderVersions, setNeoForgeLoaderVersions] = useState<domain.VersionOption[]>([]);
     const [installProgress, setInstallProgress] = useState<Record<string, InstallProgress>>({});
     const [javaInstallProgress, setJavaInstallProgress] = useState<JavaInstallProgress | null>(null);
-    const [javaStatus, setJavaStatus] = useState<domain.JavaStatus | null>(null);
+    const [savedJavaPath, setSavedJavaPath] = useState('');
+    const [fallbackStatus, setFallbackStatus] = useState<domain.JavaStatus | null>(null);
     const [profileJavaRuntimes, setProfileJavaRuntimes] = useState<Record<string, domain.ProfileJavaRuntime>>({});
     const [profileModLists, setProfileModLists] = useState<Record<string, domain.ModList>>({});
     const [profileGameLogLists, setProfileGameLogLists] = useState<Record<string, domain.GameLogList>>({});
@@ -278,7 +285,7 @@ function App() {
     const [selectedProfileId, setSelectedProfileId] = useState('');
     const [selectedLocalServerId, setSelectedLocalServerId] = useState('');
     const [librarySelectionType, setLibrarySelectionType] = useState<LibrarySelectionType>('profile');
-    const [settingsFocus, setSettingsFocus] = useState<'memory' | 'mods' | 'java'>();
+    const [settingsFocus, setSettingsFocus] = useState<SettingsFocus>();
     const [profileSettingsId, setProfileSettingsId] = useState('');
     const [localServerSettingsId, setLocalServerSettingsId] = useState('');
     const [profileSettingsDraft, setProfileSettingsDraft] = useState<ProfileSettingsDraft | null>(null);
@@ -320,6 +327,8 @@ function App() {
         () => profiles.find((profile) => profile.id === selectedProfileId) ?? profiles[0],
         [profiles, selectedProfileId]
     );
+    const fallbackEdited = settings?.javaPath !== savedJavaPath;
+    const checkedFallback = fallbackStatus?.path === savedJavaPath ? fallbackStatus : null;
     const failedProfile = profiles.find(profile => profile.id === launchFailure?.profileId);
     const browseProfile = useMemo(
         () => profiles.find((profile) => profile.id === browseProfileId) ?? selectedProfile,
@@ -390,7 +399,6 @@ function App() {
     useEffect(() => {
         refreshApp();
         refreshVersionOptions();
-        validateJava();
     }, []);
 
     useEffect(() => {
@@ -423,8 +431,11 @@ function App() {
     }, [browseProfileForModrinth]);
 
     useEffect(() => {
+        if (selectedProfile) void refreshProfileJavaRuntime(selectedProfile.id);
+    }, [selectedProfile?.id, selectedProfile?.minecraftVersion, selectedProfile?.install?.status, savedJavaPath]);
+
+    useEffect(() => {
         if (selectedProfile?.id) {
-            refreshProfileJavaRuntime(selectedProfile.id);
             refreshProfileMods(selectedProfile.id);
             refreshModrinthUpdates(selectedProfile.id);
         }
@@ -476,7 +487,9 @@ function App() {
             if (!event.stream && event.status === 'failed') {
                 setMessage('');
                 setLaunchFailure(event);
-                if (event.action?.kind === 'java') void refreshProfileJavaRuntime(event.profileId);
+                if (event.action?.kind === 'java' || event.action?.kind === 'graphics') {
+                    void refreshProfileJavaRuntime(event.profileId);
+                }
             } else if (!event.stream && event.status === 'starting') {
                 setLaunchFailure(current => current?.profileId === event.profileId && current.playerName === event.playerName ? null : current);
             }
@@ -486,9 +499,10 @@ function App() {
                     [event.profileId]: {
                         profileId: event.profileId,
                         status: event.status,
+                        stage: event.stage,
                         message: event.message,
                         exitCode: event.exitCode,
-                        endedAt: event.status === 'stopped' || event.status === 'failed' ? event.time : current[event.profileId]?.endedAt,
+                        endedAt: event.status === 'stopped' || event.status === 'failed' ? event.time : undefined,
                         startedAt: current[event.profileId]?.startedAt ?? event.time,
                     },
                 }));
@@ -619,6 +633,8 @@ function App() {
             ]);
             setInfo(nextInfo);
             setSettings(settingsDraft(nextSettings));
+            setSavedJavaPath(nextSettings.javaPath);
+            setFallbackStatus(null);
             setAccount(accountDraft(nextAccount));
             setProfiles(profileList.profiles ?? []);
             setLocalServers(serverList.servers ?? []);
@@ -658,7 +674,6 @@ function App() {
             setMessage('');
             setRefreshStatus('Refreshing...');
             await refreshApp();
-            await validateJava();
             if (profileId) {
                 await Promise.all([
                     refreshProfileJavaRuntime(profileId),
@@ -779,20 +794,20 @@ function App() {
         }));
     }
 
-    async function validateJava() {
+    async function checkFallbackJava() {
         try {
             const status = await ValidateJava();
-            setJavaStatus(status);
+            setFallbackStatus(status);
             appendLog({
                 level: status.ok ? 'success' : 'error',
-                source: 'Java',
+                source: 'Fallback Java',
                 message: status.message,
             });
         } catch (err) {
-            setJavaStatus(null);
+            setFallbackStatus(null);
             appendLog({
                 level: 'error',
-                source: 'Java',
+                source: 'Fallback Java',
                 message: `Java validation failed: ${errorText(err)}`,
             });
         }
@@ -805,6 +820,17 @@ function App() {
                 ...current,
                 [profileId]: runtime,
             }));
+            const previous = profileJavaRuntimes[profileId];
+            if (previous?.message !== runtime.message || previous?.version !== runtime.version || previous?.javaPath !== runtime.javaPath) {
+                appendLog({
+                    level: runtime.installed ? 'success' : 'info',
+                    source: 'Java',
+                    profileId,
+                    message: runtime.installed
+                        ? `${profileJavaLabel(runtime)} ready (${runtime.managed ? 'managed' : 'fallback path'}).`
+                        : javaRuntimeText(runtime),
+                });
+            }
         } catch (err) {
             appendLog({
                 level: 'error',
@@ -1402,8 +1428,9 @@ function App() {
         field?.scrollIntoView({block: 'center'});
     }, [settingsFocus, profileSettingsId]);
 
-    function openProfileSettings(profile: domain.Profile, focus?: 'memory' | 'mods' | 'java') {
-        setSettingsFocus(focus);
+    function openProfileSettings(profile: domain.Profile, focus?: SettingsFocus) {
+        const needsMesa = graphicsSetupReason(profile, profileJavaRuntimes[profile.id]);
+        setSettingsFocus(focus ?? (needsMesa ? 'graphics' : undefined));
         void refreshProfileJavaRuntime(profile.id);
         setProfileSettingsId(profile.id);
         setProfileSettingsDraft(profileSettingsDraftFrom(profile));
@@ -1443,6 +1470,9 @@ function App() {
             setProfiles(profileList.profiles ?? []);
             setSelectedProfileId(profileList.selectedProfileId);
             setProfileSettingsDraft(profileSettingsDraftFrom(saved));
+            if (!!profile.softwareRendering !== !!saved.softwareRendering) {
+                setLaunchFailure(current => current?.profileId === saved.id && current.action?.kind === 'graphics' ? null : current);
+            }
             setMessage('Profile settings saved.');
             appendLog({
                 level: 'success',
@@ -2410,7 +2440,7 @@ function App() {
                 message: profile.install?.message || `${action} complete.`,
                 profileId: id,
             });
-            await validateJava();
+            if (profileList.selectedProfileId && profileList.selectedProfileId !== id) await refreshProfileJavaRuntime(id);
         } catch (err) {
             setError(errorText(err));
             appendLog({
@@ -2457,7 +2487,8 @@ function App() {
                 [id]: {
                     profileId: id,
                     status: 'starting',
-                    message: 'Starting Minecraft',
+                    stage: 'java',
+                    message: 'Checking Java runtime',
                     startedAt: new Date().toISOString(),
                 },
             }));
@@ -2468,13 +2499,14 @@ function App() {
                 profileId: id,
             });
             const state = await LaunchProfile(id);
-            // A fast exit event can arrive before the launch call returns.
-            setLaunchStates((current) => current[id]?.endedAt ? current : ({
+            // Process startup, window detection or exit can beat the RPC response.
+            setLaunchStates((current) => current[id]?.endedAt || current[id]?.status === 'running' ? current : ({
                 ...current,
                 [id]: {
                     profileId: state.profileId,
                     status: state.status as LaunchState['status'],
-                    message: state.message,
+                    stage: 'client',
+                    message: 'Starting Minecraft',
                     exitCode: state.exitCode,
                     startedAt: state.startedAt,
                     endedAt: state.endedAt,
@@ -2513,6 +2545,13 @@ function App() {
                 account,
             }));
             setSettings(settingsDraft(saved));
+            if (saved.javaPath !== savedJavaPath) {
+                setSavedJavaPath(saved.javaPath);
+                setFallbackStatus(null);
+                setProfileJavaRuntimes(current => Object.fromEntries(
+                    Object.entries(current).filter(([, runtime]) => runtime.managed)
+                ));
+            }
             setAccount(accountDraft(saved.account));
             setMessage('Settings saved.');
             appendLog({
@@ -2520,7 +2559,6 @@ function App() {
                 source: 'Settings',
                 message: 'Settings saved.',
             });
-            await validateJava();
         } catch (err) {
             setError(errorText(err));
             appendLog({
@@ -2674,8 +2712,6 @@ function App() {
                         selectedLocalServerId={selectedLocalServerId}
                         localServerForm={localServerForm}
                         account={account}
-                        javaStatus={javaStatus}
-                        javaPath={settings?.javaPath ?? 'java'}
                         installProgress={installProgress}
                         localServerProgress={localServerProgress}
                         javaInstallProgress={javaInstallProgress}
@@ -2983,7 +3019,7 @@ function App() {
                             <input value={settings.dataDir} readOnly/>
                         </label>
                         <label className="wide">
-                            Java executable
+                            Fallback Java executable
                             <input
                                 value={settings.javaPath}
                                 onChange={(event) => setSettings({...settings, javaPath: event.target.value})}
@@ -2991,12 +3027,13 @@ function App() {
                         </label>
                         <div className="wide settings-status">
                             <div>
-                                <p className="eyebrow">Java status</p>
-                                <strong>{javaStatusText(javaStatus, settings.javaPath)}</strong>
-                                <p>{javaStatus?.message ?? 'Java has not been checked yet.'}</p>
+                                <p className="eyebrow">Fallback Java</p>
+                                <strong>{fallbackEdited ? 'Save the path before checking it.'
+                                    : checkedFallback?.message ?? 'This path has not been checked yet.'}</strong>
+                                <p>Power Mine uses this path only when the profile has no managed Java runtime.</p>
                             </div>
                             <div className="settings-actions">
-                                <button type="button" onClick={validateJava}>Check Java</button>
+                                <button type="button" disabled={fallbackEdited} onClick={checkFallbackJava}>Check Java</button>
                             </div>
                         </div>
                         <label>
@@ -3388,7 +3425,7 @@ function LocalPlayersPanel({
                         <strong>{player.name}</strong>
                         <small>{profiles.find(item => item.id === player.profileId)?.name ?? 'Removed profile'} → {servers.find(item => item.id === player.serverId)?.name ?? 'Removed server'}</small>
                     </div>
-                    <span>{player.status === 'starting' ? 'Starting' : 'Running'} · Agent port {player.agentPort}</span>
+                    <span>{player.launchMessage || (player.status === 'starting' ? 'Starting' : 'Running')} · Agent port {player.agentPort}</span>
                     <button type="button" className="small danger" disabled={!!busy || player.status !== 'running'}
                         aria-label={'Stop ' + player.name} onClick={() => void perform(player.id, () => StopPlayer(player.id))}>
                         {busy === player.id ? 'Stopping…' : 'Stop'}
@@ -3408,8 +3445,6 @@ function HomePanel({
     selectedLocalServerId,
     localServerForm,
     account,
-    javaStatus,
-    javaPath,
     installProgress,
     localServerProgress,
     javaInstallProgress,
@@ -3448,8 +3483,6 @@ function HomePanel({
     selectedLocalServerId: string;
     localServerForm: LocalServerForm;
     account: AccountDraft;
-    javaStatus: domain.JavaStatus | null;
-    javaPath: string;
     installProgress: Record<string, InstallProgress>;
     localServerProgress: Record<string, LocalServerProgress>;
     javaInstallProgress: JavaInstallProgress | null;
@@ -3528,7 +3561,7 @@ function HomePanel({
                     <p className="eyebrow">Home</p>
                     <h2>{selectedProfile?.name ?? 'Create your first installation'}</h2>
                     <p>{selectedProfile ? profileSubtitle(selectedProfile) : 'No launch target yet.'}</p>
-                    {profiles.length > 0 && (
+                    {selectedLaunch?.stage ? <ClientLaunchProgress launch={selectedLaunch}/> : profiles.length > 0 && (
                         <p className="launch-note">Choose clients and servers from the installation cards below.</p>
                     )}
                 </div>
@@ -3541,7 +3574,7 @@ function HomePanel({
                                 disabled={!!selectedPlayReason}
                                 onClick={() => onLaunchProfile(selectedProfile.id)}
                             >
-                                {selectedLaunch?.status === 'running' || selectedLaunch?.status === 'starting' ? 'Running' : 'Play'}
+                                {playButtonLabel(selectedLaunch)}
                             </button>
                             {selectedInstallVisible && (
                                 <button
@@ -3573,7 +3606,7 @@ function HomePanel({
                             <button type="button" onClick={() => onOpenProfileSettings(selectedProfile)}>Settings</button>
                             <button type="button" onClick={() => onOpenBrowse(selectedProfile.id)}>Browse mods</button>
                             <button type="button" onClick={onOpenLogs}>Logs</button>
-                            {selectedPlayReason && <p className="action-hint">{selectedPlayReason}</p>}
+                            {selectedPlayReason && !selectedLaunch?.stage && <p className="action-hint">{selectedPlayReason}</p>}
                         </>
                     ) : (
                         <button className="primary" type="button" onClick={onOpenCreate}>Create profile</button>
@@ -3601,7 +3634,7 @@ function HomePanel({
                 <StatusTile label="Running" value={(runningCount + runningServerCount + players.length).toString()}/>
                 <StatusTile label="Local servers" value={`${installedServerCount}/${localServers.length}`}/>
                 <StatusTile label="Account" value={accountLabel(account)}/>
-                <StatusTile label="Java" value={javaStatusText(javaStatus, javaPath)}/>
+                <StatusTile label="Java" value={selectedProfile ? profileJavaLabel(selectedJavaRuntime) : 'No profile'}/>
             </div>
 
             <LocalServerQuickPanel
@@ -3882,7 +3915,7 @@ function HomeInstallationsPanel({
                                     </button>
                                 )}
                                 <button className="small primary" type="button" disabled={!!playReason} onClick={() => onLaunchProfile(profile.id)}>
-                                    {launch?.status === 'running' || launch?.status === 'starting' ? 'Running' : 'Play'}
+                                    {playButtonLabel(launch)}
                                 </button>
                                 <button className="small" type="button" onClick={() => onOpenProfileSettings(profile)}>Settings</button>
                             </div>
@@ -4161,9 +4194,9 @@ function ProfileDetail({
                     <strong>{installStatusText(profile)}</strong>
                     {profile.install?.lastError && <p>{profile.install.lastError}</p>}
                     {progress?.message && <p>{progressMessage(progress)}</p>}
-                    {launch && <p>{launchStatusText(launch)}</p>}
+                    {launch && !launch.stage && <p>{launchStatusText(launch)}</p>}
                 </div>
-                <ProgressBar progress={progress}/>
+                {launch?.stage ? <ClientLaunchProgress launch={launch}/> : <ProgressBar progress={progress}/>}
             </div>
             {showJavaNotice && (
                 <JavaRuntimePanel
@@ -4189,7 +4222,7 @@ function ProfileDetail({
                     disabled={!!playReason}
                     onClick={() => onLaunch(profile.id)}
                 >
-                    {launch?.status === 'running' || launch?.status === 'starting' ? 'Running' : 'Play'}
+                    {playButtonLabel(launch)}
                 </button>
                 {installVisible && (
                     <button type="button" disabled={installing} onClick={() => onInstall(profile.id)}>
@@ -4208,7 +4241,7 @@ function ProfileDetail({
                     {settingsOpen ? 'Close settings' : 'Settings'}
                 </button>
                 <button className="danger" type="button" onClick={() => onDelete(profile.id)}>Delete</button>
-                {playReason && <p className="action-hint">{playReason}</p>}
+                {playReason && !launch?.stage && <p className="action-hint">{playReason}</p>}
             </div>
         </section>
     );
@@ -4342,7 +4375,7 @@ function LaunchFailureBanner({
     progress: JavaInstallProgress | null;
     applyingJava: boolean;
     onInstall: (version: number) => void;
-    onSettings: (target: 'memory' | 'java' | 'mods') => void;
+    onSettings: (target: SettingsFocus) => void;
     onSearch: (modId: string) => void;
     onLogs: () => void;
     onDismiss: () => void;
@@ -4353,12 +4386,16 @@ function LaunchFailureBanner({
     const legacy = needsNewerJava && runtime.requiredMajor <= 8;
     const installVersion = needsNewerJava ? target : runtime?.installed ? undefined : runtime?.requiredMajor;
     const hasMods = action?.kind === 'mods' || action?.kind === 'searchMod';
+    const showGraphics = action?.kind === 'graphics' && (runtime?.mesaSupported || profile.softwareRendering);
 
     return (
         <section className="banner error launch-failure" aria-label="Launch failed">
             <div role="alert">
                 <strong>{profile.name}{failure.playerName && ` / ${failure.playerName}`}</strong>
                 <p>{failure.message}</p>
+                {showGraphics && <p>{profile.softwareRendering
+                    ? 'This profile uses Mesa LLVMpipe. Check the Mesa files or switch back to system graphics.'
+                    : 'For a virtual machine without OpenGL support, you can select software rendering for this profile.'}</p>}
                 {legacy && <p>This profile needs Java 8. Choose a mod build that supports Java 8.</p>}
                 {failure.playerName && hasMods && <p>Changes to profile mods do not update this player's existing mods folder.</p>}
             </div>
@@ -4369,6 +4406,9 @@ function LaunchFailureBanner({
                 </div>
             )}
             <div className="launch-failure-actions">
+                {showGraphics && (
+                    <button className="primary" type="button" onClick={() => onSettings('graphics')}>Graphics settings</button>
+                )}
                 {action?.kind === 'memory' && (
                     <button className="primary" type="button" onClick={() => onSettings('memory')}>Adjust memory</button>
                 )}
@@ -5437,7 +5477,7 @@ function ProfileSettingsPanel({
                 <div className="wide renderer-settings">
                     <label>
                         Graphics
-                        <select value={draft.softwareRendering ? 'mesa' : 'system'} disabled={mesaBusy}
+                        <select data-focus="graphics" value={draft.softwareRendering ? 'mesa' : 'system'} disabled={mesaBusy}
                             onChange={event => {
                                 setMesaError('');
                                 onDraftChange({...draft, softwareRendering: event.target.value === 'mesa'});
@@ -6663,6 +6703,12 @@ function gameLogStatusText(
     return `${formatBytes(content.size)}${limit}`;
 }
 
+function graphicsSetupReason(profile: domain.Profile, runtime?: domain.ProfileJavaRuntime) {
+    if (!profile.softwareRendering || !runtime?.installed || runtime.mesaReady) return null;
+    if (!runtime.mesaSupported) return 'Mesa requires Windows x64. Choose System graphics in Settings.';
+    return `Set up Mesa for Java ${runtime.requiredMajor} or choose System graphics in Settings.`;
+}
+
 function playDisabledReason(
     profile: domain.Profile | undefined,
     launch: LaunchState | undefined,
@@ -6692,10 +6738,32 @@ function playDisabledReason(
     if (!javaRuntime.installed) {
         return `Install Java ${javaRuntime.requiredMajor}`;
     }
-    return null;
+    return graphicsSetupReason(profile, javaRuntime);
+}
+
+function playButtonLabel(launch?: LaunchState) {
+    if (launch?.status === 'starting' || launch?.stage === 'client' || launch?.stage === 'graphics') return 'Starting…';
+    return launch?.status === 'running' ? 'Running' : 'Play';
+}
+
+function ClientLaunchProgress({launch}: {launch: LaunchState}) {
+    const stage = launch.stage;
+    if (!stage) return null;
+    const steps = ['Java', 'Files', 'Client', 'Graphics'];
+    const index = {java: 0, player: 1, files: 1, client: 2, graphics: 3, resources: 4, window: 4, unconfirmed: 3}[stage];
+    return (
+        <div className="client-launch-progress" role="status" aria-live="polite">
+            <strong>{launch.message}</strong>
+            {stage !== 'unconfirmed' && <ol aria-label="Minecraft startup">
+                {steps.map((label, i) => <li key={label} aria-current={i === index ? 'step' : undefined}
+                    className={i < index ? 'complete' : ''}>{label}</li>)}
+            </ol>}
+        </div>
+    );
 }
 
 function launchStatusText(launch: LaunchState) {
+    if (launch.stage) return launch.message;
     switch (launch.status) {
         case 'running':
             return 'Running: ' + launch.message;
@@ -6757,14 +6825,10 @@ function localServerInstallStatusText(server: domain.LocalServer) {
     }
 }
 
-function javaStatusText(status: domain.JavaStatus | null, fallbackPath: string) {
-    if (!status) {
-        return fallbackPath;
-    }
-    if (!status.ok) {
-        return 'Java unavailable';
-    }
-    return status.version ? `Java ${status.version}` : 'Java OK';
+function profileJavaLabel(runtime?: domain.ProfileJavaRuntime) {
+    if (!runtime) return 'Checking…';
+    if (!runtime.installed) return `Install Java ${runtime.requiredMajor}`;
+    return `Java ${runtime.version || runtime.requiredMajor}`;
 }
 
 function javaRuntimeText(runtime?: domain.ProfileJavaRuntime) {

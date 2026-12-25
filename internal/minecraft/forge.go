@@ -15,6 +15,7 @@ import (
 	"strings"
 
 	"power-mine/internal/domain"
+	"power-mine/internal/platform"
 )
 
 const (
@@ -460,6 +461,7 @@ func (s *Service) runForgeClientProcessors(
 
 		commandArgs := append([]string{"-Xmx1G", "-cp", strings.Join(classpath, string(os.PathListSeparator)), mainClass}, args...)
 		command := exec.CommandContext(ctx, javaPath, commandArgs...)
+		platform.DisableConsole(command)
 		command.Dir = s.minecraftDir()
 		output, err := command.CombinedOutput()
 		if err != nil {

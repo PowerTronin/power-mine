@@ -2282,14 +2282,8 @@ func (a *App) launchClient(client domain.PlayerSession) (domain.LaunchState, err
 		}
 	}()
 
-	prepareTime := time.Now().UTC().Format(time.RFC3339)
-	a.emitLaunchEvent(domain.LaunchEvent{
-		PlayerName: client.Name,
-		ProfileID:  id,
-		Status:     domain.LaunchStarting,
-		Message:    "Preparing Minecraft launch",
-		Time:       prepareTime,
-	})
+	progress := a.newLaunchProgress(client)
+	progress.advance(stageJava)
 
 	profile, err := a.profileService.Get(id)
 	if err != nil {
@@ -2324,16 +2318,19 @@ func (a *App) launchClient(client domain.PlayerSession) (domain.LaunchState, err
 		Account:  currentSettings.Account,
 	}
 	if client.Name != "" {
+		progress.advance(stagePlayer)
 		if err := a.configurePlayer(client, &profile, &options); err != nil {
 			return domain.LaunchState{}, err
 		}
 	}
+	progress.advance(stageFiles)
 	commandSpec, err := a.minecraftService.BuildLaunchCommand(a.ctx, profile, options)
 	if err != nil {
 		return domain.LaunchState{}, err
 	}
 
 	command := exec.CommandContext(a.ctx, commandSpec.JavaPath, commandSpec.Args...)
+	platform.DisableConsole(command)
 	command.Dir = commandSpec.WorkDir
 	if client.Name != "" {
 		command.Env = append(os.Environ(), fmt.Sprintf("POWER_MINE_AGENT_PORT=%d", client.AgentPort))
@@ -2367,15 +2364,8 @@ func (a *App) launchClient(client domain.PlayerSession) (domain.LaunchState, err
 	a.markLaunchRunning(client.ID, command)
 	reserved = false
 
-	a.emitLaunchEvent(domain.LaunchEvent{
-		PlayerName: client.Name,
-		ProfileID:  id,
-		Status:     domain.LaunchRunning,
-		Message:    "Minecraft process started",
-		Time:       startedAt,
-	})
-
-	go a.waitForLaunch(client, command, stdout, stderr, launchLogs)
+	progress.advance(stageClient)
+	go a.waitForLaunch(progress, command, stdout, stderr, launchLogs)
 
 	return domain.LaunchState{
 		ProfileID: id,
@@ -2461,6 +2451,7 @@ func (a *App) StartLocalServer(id string) (domain.LocalServerRunState, error) {
 	}
 
 	command := exec.CommandContext(a.ctx, commandSpec.JavaPath, commandSpec.Args...)
+	platform.DisableConsole(command)
 	command.Dir = commandSpec.WorkDir
 	stdin, err := command.StdinPipe()
 	if err != nil {
@@ -2805,7 +2796,8 @@ func (a *App) emitLocalServerProgress(event domain.LocalServerProgress) {
 	wailsruntime.EventsEmit(a.ctx, "server:progress", event)
 }
 
-func (a *App) streamLaunchOutput(client domain.PlayerSession, stream string, reader io.ReadCloser) minecraft.LaunchDiagnostics {
+func (a *App) streamLaunchOutput(progress *launchProgress, stream string, reader io.ReadCloser) minecraft.LaunchDiagnostics {
+	client := progress.client
 	defer reader.Close()
 	var diagnostics minecraft.LaunchDiagnostics
 	scanner := bufio.NewScanner(reader)
@@ -2813,6 +2805,7 @@ func (a *App) streamLaunchOutput(client domain.PlayerSession, stream string, rea
 	for scanner.Scan() {
 		line := scanner.Text()
 		diagnostics.Observe(line)
+		progress.observe(line)
 		a.emitLaunchEvent(domain.LaunchEvent{
 			ProfileID:  client.ProfileID,
 			PlayerName: client.Name,
@@ -2858,14 +2851,21 @@ func (a *App) streamLocalServerOutput(serverID string, stream string, reader io.
 	}
 }
 
-func (a *App) waitForLaunch(client domain.PlayerSession, command *exec.Cmd, stdout, stderr io.ReadCloser, log minecraft.LaunchLogs) {
+func (a *App) waitForLaunch(progress *launchProgress, command *exec.Cmd, stdout, stderr io.ReadCloser, log minecraft.LaunchLogs) {
+	client := progress.client
+	ctx, cancel := context.WithCancel(a.ctx)
+	var watcher sync.WaitGroup
+	watcher.Go(func() { progress.watch(ctx, command.Process.Pid, gameWindowVisible) })
+
 	// Drain both pipes before Wait closes them, including the last error line.
 	var streams sync.WaitGroup
 	var out, diag minecraft.LaunchDiagnostics
-	streams.Go(func() { out = a.streamLaunchOutput(client, "stdout", stdout) })
-	streams.Go(func() { diag = a.streamLaunchOutput(client, "stderr", stderr) })
+	streams.Go(func() { out = a.streamLaunchOutput(progress, "stdout", stdout) })
+	streams.Go(func() { diag = a.streamLaunchOutput(progress, "stderr", stderr) })
 	streams.Wait()
 	err := command.Wait()
+	cancel()
+	watcher.Wait()
 	exitCode := command.ProcessState.ExitCode()
 	status, message, action := clientExitStatus(err, a.takeLaunchStopping(client.ID), out, diag, log)
 

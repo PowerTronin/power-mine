@@ -35,11 +35,16 @@ func TestClientGraphicsExit(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			client := domain.PlayerSession{ID: "test", ProfileID: "profile", Name: "TestPlayer"}
-			out := app.streamLaunchOutput(client, "stdout", io.NopCloser(strings.NewReader(tc.out)))
-			diag := app.streamLaunchOutput(client, "stderr", io.NopCloser(strings.NewReader(tc.stderr)))
-			status, message, _ := clientExitStatus(tc.err, tc.stopping, out, diag, minecraft.TrackLaunchLogs(t.TempDir()))
+			progress := app.newLaunchProgress(client)
+			out := app.streamLaunchOutput(progress, "stdout", io.NopCloser(strings.NewReader(tc.out)))
+			diag := app.streamLaunchOutput(progress, "stderr", io.NopCloser(strings.NewReader(tc.stderr)))
+			status, message, action := clientExitStatus(tc.err, tc.stopping, out, diag, minecraft.TrackLaunchLogs(t.TempDir()))
 			if status != tc.want || !strings.Contains(message, tc.text) {
 				t.Fatalf("got %s %q", status, message)
+			}
+			wantGraphics := tc.text == "65542" || tc.text == "65543"
+			if wantGraphics != (action != nil && action.Kind == "graphics") {
+				t.Fatalf("unexpected graphics action %+v", action)
 			}
 		})
 	}
@@ -59,9 +64,12 @@ func TestClientGraphicsLatestLog(t *testing.T) {
 	}
 	check := func(log minecraft.LaunchLogs, want domain.LaunchStatus) {
 		t.Helper()
-		status, message, _ := clientExitStatus(nil, false, minecraft.LaunchDiagnostics{}, minecraft.LaunchDiagnostics{}, log)
+		status, message, action := clientExitStatus(nil, false, minecraft.LaunchDiagnostics{}, minecraft.LaunchDiagnostics{}, log)
 		if status != want || (want == domain.LaunchFailed && !strings.Contains(message, "OpenGL")) {
 			t.Fatalf("got %s %q, want %s", status, message, want)
+		}
+		if (want == domain.LaunchFailed) != (action != nil && action.Kind == "graphics") {
+			t.Fatalf("unexpected graphics action %+v", action)
 		}
 	}
 	log := minecraft.TrackLaunchLogs(dir)
@@ -100,7 +108,7 @@ func TestClientDiagnosticsExit(t *testing.T) {
 		t.Fatalf("dependency error: %s %q", status, message)
 	}
 	logs = minecraft.TrackLaunchLogs(dir)
-	errs := app.streamLaunchOutput(domain.PlayerSession{}, "stderr", io.NopCloser(strings.NewReader("java.lang.OutOfMemoryError: Java heap space")))
+	errs := app.streamLaunchOutput(app.newLaunchProgress(domain.PlayerSession{}), "stderr", io.NopCloser(strings.NewReader("java.lang.OutOfMemoryError: Java heap space")))
 	status, message, action = clientExitStatus(exit, false, empty, errs, logs)
 	if status != domain.LaunchFailed || action == nil || action.Kind != "memory" || !strings.Contains(message, "raise Max memory") {
 		t.Fatalf("heap error: %s %q", status, message)
@@ -113,6 +121,62 @@ func TestClientDiagnosticsExit(t *testing.T) {
 	if status != domain.LaunchFailed || action != nil || !strings.Contains(message, "exit status 1") {
 		t.Fatalf("generic error: %s %q", status, message)
 	}
+}
+
+func TestProfileJavaStatusMatchesLaunchWithoutSystemJava(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Java fixture uses a shell script")
+	}
+	dir := t.TempDir()
+	t.Setenv("PATH", dir)
+	app := NewApp()
+	app.initServices(t.Context(), dir)
+	profile, err := app.CreateProfile(domain.ProfileInput{Name: "Test", MinecraftVersion: "1.20.1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	check := func(wantPath string, managed bool) {
+		t.Helper()
+		status, err := app.GetProfileJavaRuntime(profile.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if status.Installed != (wantPath != "") || status.Managed != managed || status.JavaPath != wantPath || status.RequiredMajor != 17 {
+			t.Fatalf("unexpected Java status %+v", status)
+		}
+		settings, err := app.GetSettings()
+		if err != nil {
+			t.Fatal(err)
+		}
+		path, major, err := app.javaPathForProfile(profile, settings.JavaPath)
+		if path != wantPath || major != status.RequiredMajor || (err == nil) != status.Installed {
+			t.Fatalf("launch path %q, major %d, error %v, status %+v", path, major, err, status)
+		}
+	}
+	check("", false)
+	java := filepath.Join(dir, "runtimes", "temurin-17", "current", "bin", "java")
+	if err := os.MkdirAll(filepath.Dir(java), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(java, []byte("#!/bin/sh\necho 'openjdk version \"17.0.21\"' >&2\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if fallback, err := app.ValidateJava(); err != nil || fallback.OK {
+		t.Fatalf("expected a missing fallback, got %+v, %v", fallback, err)
+	}
+	check(java, true)
+	settings, err := app.GetSettings()
+	if err != nil {
+		t.Fatal(err)
+	}
+	settings.JavaPath = filepath.Join(dir, "custom-java")
+	if err := os.Rename(java, settings.JavaPath); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := app.SaveSettings(settings); err != nil {
+		t.Fatal(err)
+	}
+	check(settings.JavaPath, false)
 }
 
 func TestProfileJavaSelection(t *testing.T) {

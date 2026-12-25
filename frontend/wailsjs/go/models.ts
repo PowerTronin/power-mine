@@ -1244,6 +1244,7 @@ export namespace domain {
 	}
 
 	export class PlayerSession {
+	    launchMessage?: string;
 	    id: string;
 	    profileId: string;
 	    serverId: string;
@@ -1257,6 +1258,7 @@ export namespace domain {
 
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.launchMessage = source["launchMessage"];
 	        this.id = source["id"];
 	        this.profileId = source["profileId"];
 	        this.serverId = source["serverId"];

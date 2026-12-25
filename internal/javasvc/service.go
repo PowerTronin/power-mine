@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"power-mine/internal/domain"
+	"power-mine/internal/platform"
 )
 
 const adoptiumAssetsURL = "https://api.adoptium.net/v3/assets/latest/%d/hotspot?architecture=%s&heap_size=normal&image_type=jre&jvm_impl=hotspot&os=%s&project=jdk&vendor=eclipse"
@@ -59,6 +60,7 @@ func (s *Service) Validate(ctx context.Context, javaPath string) domain.JavaStat
 	defer cancel()
 
 	command := exec.CommandContext(validateCtx, javaPath, "-version")
+	platform.DisableConsole(command)
 	output, err := command.CombinedOutput()
 	text := normalizeJavaOutput(output)
 	if validateCtx.Err() != nil {

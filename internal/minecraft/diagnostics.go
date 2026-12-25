@@ -159,6 +159,8 @@ func (d LaunchDiagnostics) Message(failed bool) string {
 
 func (d LaunchDiagnostics) Action() *domain.LaunchAction {
 	switch d.problem {
+	case graphics:
+		return &domain.LaunchAction{Kind: "graphics"}
 	case memory, heap, reservation:
 		return &domain.LaunchAction{Kind: "memory"}
 	case javaMismatch:

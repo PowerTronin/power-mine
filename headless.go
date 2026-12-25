@@ -322,6 +322,7 @@ func runHeadlessLaunch(ctx context.Context, app *App, args []string) (headlessLa
 	defer logFile.Close()
 
 	command := exec.Command(commandSpec.JavaPath, commandSpec.Args...)
+	platform.DisableConsole(command)
 	command.Dir = commandSpec.WorkDir
 	command.Env = headlessLaunchEnv(os.Environ())
 	if profile.SoftwareRendering {

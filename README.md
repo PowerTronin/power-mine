@@ -4,6 +4,17 @@ Power Mine is a Go + Wails desktop launcher for Minecraft Java Edition.
 
 The current preview targets desktop Linux, Windows, and macOS with local profile management, offline player mode, Java runtime setup, Minecraft installation and launch, Modrinth browsing, local mod management, logs, and Modrinth `.mrpack` import/export.
 
+## Checking Java for a profile
+
+The Java tile on **Home** shows the runtime for the selected profile. Power
+Mine looks for its managed Temurin runtime first, then checks the fallback
+executable for a compatible Java version. If neither is available, the profile
+shows which Java version to install.
+
+**Settings → Check Java** tests only the saved fallback executable. The default
+value `java` needs Java on the system PATH. Profiles with a working managed
+runtime can launch even if this check fails.
+
 ## Resuming a Java download
 
 If a Java installation stops, choose **Install Java** again for the same version.
@@ -15,6 +26,24 @@ The archive download has no overall time limit. After 90 seconds without data
 the launcher retries, up to three attempts in total. If the server ignores the
 requested byte range, the launcher starts the file again. Power Mine verifies
 the complete archive's size and SHA-256 before extraction.
+
+## Tracking a client launch
+
+After **Play**, follow Java checks, file preparation, client startup and graphics
+initialization on **Home** or in **Library**. **Logs** records each transition.
+For local multiplayer, each row in **Players** shows that player's current step.
+
+On Windows, Power Mine starts Java without a separate console. Open **Logs**
+to see game output and errors. The local server still accepts commands from
+the launcher.
+
+On Windows, Power Mine checks for a visible GLFW or LWJGL window owned by the
+launched Java process for up to two minutes. **Minecraft window opened** means
+the game created a visible window. The main menu may still be loading.
+On Linux and macOS, progress comes from the game logs and ends at resource
+loading when the client reports it. If neither a window nor resource loading
+is detected within two minutes, the launcher reports an unknown window status
+and leaves the process running.
 
 ## Checking mods before launch
 
@@ -77,6 +106,8 @@ When the cause is unknown, the launcher keeps the original exit error.
 
 If Minecraft cannot create its window, the desktop launcher checks the game
 output and the latest log for GLFW errors 65542 and 65543 mentioning OpenGL.
+On Windows x64, **Graphics settings** in the error banner opens the affected
+profile's renderer selector. Choose a renderer and save to change it.
 Open **Logs → Launch** to review the error. Check that your graphics driver
 supports the OpenGL version required by the game. For a virtual machine, also
 check the virtual display adapter, guest driver, and 3D acceleration settings.
@@ -99,7 +130,8 @@ the default. No renderer is downloaded or enabled automatically.
 
 Profiles using the same managed Java build share the Mesa copy. Replacing
 its libraries affects those software-rendered profiles on the next launch.
-After a Java update, the new runtime may need Mesa setup again.
+After a Java update, the new runtime may need Mesa setup again. If Mesa is
+missing, the launcher explains which Java version needs it before you play.
 Choose **System graphics** and **Save** to switch back. The choice applies
 to Play, local player sessions and headless client launches. It leaves
 server processes and the Windows graphics driver unchanged.
