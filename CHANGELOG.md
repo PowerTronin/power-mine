@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.3.0 - 2026-12-27
+
+- Added local server controls, a live terminal and separate sessions for local players.
+- Added detached log and server windows and ZIP export for troubleshooting.
+- Added checks for incompatible mods and a review step for missing Modrinth dependencies.
+- Added launch progress, Windows game window detection and guidance for common startup failures.
+- Added optional Mesa software rendering per profile on Windows x64.
+- Resumed partial Java downloads and displayed the runtime selected for each profile.
+- Fixed Windows data directory handling and kept Java output in the launcher without a separate console.
+
 ## 0.2.0 - 2026-09-14
 
 Packaging-focused preview release.

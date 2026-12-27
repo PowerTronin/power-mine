@@ -21,7 +21,7 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@v5
         with:
-          go-version: "1.23.x"
+          go-version-file: go.mod
           cache: true
 
       - name: Set up Node.js
@@ -49,7 +49,7 @@ jobs:
       - name: Install Wails CLI
         shell: pwsh
         run: |
-          go install github.com/wailsapp/wails/v2/cmd/wails@v2.12.0
+          go install github.com/wailsapp/wails/v2/cmd/wails@v2.15.0
           Add-Content $env:GITHUB_PATH "$env:USERPROFILE\go\bin"
 
       - name: Install frontend dependencies

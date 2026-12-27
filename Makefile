@@ -26,7 +26,8 @@ windows:
 agent:
 	./scripts/build-agent.sh
 
-test: test-go test-frontend test-mcp
+# main.go embeds frontend/dist, which is absent on a clean checkout.
+test: test-frontend test-go test-mcp
 
 test-mcp:
 	python3 -m unittest discover -s tools/codex

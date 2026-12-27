@@ -142,7 +142,7 @@ func (a *App) shutdown(ctx context.Context) {
 func (a *App) AppInfo() domain.AppInfo {
 	return domain.AppInfo{
 		Name:    platform.AppName,
-		Version: "0.2.0",
+		Version: "0.3.0",
 	}
 }
 

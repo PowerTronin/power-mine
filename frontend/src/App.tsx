@@ -2619,7 +2619,7 @@ function App() {
                         <div className="brand-mark">PM</div>
                         <div>
                             <strong>{info?.name ?? 'Power Mine'}</strong>
-                            <span>version: {info?.version ?? '0.2.0'}</span>
+                            <span>version: {info?.version ?? '0.3.0'}</span>
                         </div>
                     </div>
 
@@ -2669,7 +2669,7 @@ function App() {
                             {accountLabel(account)}
                         </div>
                         <div className="account-pill muted-pill">
-                            build {info?.version ?? '0.2.0'}
+                            build {info?.version ?? '0.3.0'}
                         </div>
                         {refreshStatus && (
                             <div

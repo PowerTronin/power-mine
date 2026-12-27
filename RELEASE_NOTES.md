@@ -1,32 +1,28 @@
-# Power Mine 0.2.0
+# Power Mine 0.3.0
 
-Packaging-focused preview release of Power Mine, a Go + Wails Minecraft launcher.
+This release adds local multiplayer, mod compatibility checks and clearer feedback when Minecraft starts or fails to open.
 
-License: GPL-3.0.
+## What's new
 
-## Included
+- Create and manage local servers from Home or Library. Open the server terminal in a separate window and launch multiple offline players with separate folders.
+- Check mods before launch for conflicts, duplicate IDs and missing dependencies. Review available Modrinth downloads before installing them.
+- Follow startup from Java checks to graphics initialization. On Windows, the launcher detects the game window and keeps Java console output in **Logs**.
+- See suggested next steps for common Java, memory, mod and OpenGL errors. Export logs as a ZIP for troubleshooting.
+- Resume interrupted Java downloads and see the selected profile's Java version even when Java is missing from the system PATH.
+- On Windows x64, opt into Mesa software rendering per profile for virtual machines without working OpenGL. Supply the Mesa files separately in **Graphics** settings.
 
-- Linux release packages now include AppImage, `.deb`, and `.rpm` artifacts.
-- Windows amd64 release packages now include a portable `.exe` and NSIS installer.
-- GitHub Actions can build and attach Linux and Windows packages to a published release.
-- Release smoke tests cover Debian, Fedora/RPM, Windows 10, and Windows 11 package flows.
-- Windows 7 remains best-effort and is not a blocker for Windows 10/11 releases.
-- Frontend dependencies were updated and markdown rendering now loads as a separate chunk.
-- Legacy Forge `1.7.10` install handling and Codex/headless launcher tooling were improved.
+## Downloads
 
-## Installers
+| Platform | File |
+| --- | --- |
+| Windows x64 installer | `power-mine-0.3.0-windows-amd64-installer.exe` |
+| Windows x64 portable | `power-mine-0.3.0-windows-amd64.exe` |
+| Linux x86_64 AppImage | `power-mine-0.3.0-linux-x86_64.appimage` |
+| Debian / Ubuntu amd64 | `power-mine_0.3.0_amd64.deb` |
+| Fedora / RPM x86_64 | `power-mine-0.3.0-1.x86_64.rpm` |
 
-- `power-mine-0.2.0-linux-x86_64.appimage`
-- `power-mine_0.2.0_amd64.deb`
-- `power-mine-0.2.0-1.x86_64.rpm`
-- `power-mine-0.2.0-windows-amd64.exe`
-- `power-mine-0.2.0-windows-amd64-installer.exe`
+Each file has a matching `.sha256` checksum. On Linux, make the AppImage executable before launching it.
 
-## Smoke Status
+Power Mine is a preview release with offline accounts. Microsoft sign-in is unavailable. Use offline servers only on trusted networks.
 
-- Debian install, headless profile creation, and uninstall: passed.
-- Fedora/RPM install, headless profile creation, and uninstall: passed.
-- Windows 10 portable/installer smoke: passed.
-- Windows 11 portable/installer smoke: passed.
-
-This is still a preview build. Microsoft account authentication and signed/notarized installers are planned later.
+[All changes since 0.2.0](https://github.com/PowerTronin/power-mine/compare/v0.2.0...v0.3.0)
