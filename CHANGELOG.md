@@ -2,6 +2,7 @@
 
 ## 0.3.0 - 2026-12-27
 
+- Changed the project license to Apache-2.0 and included attribution in release packages.
 - Added local server controls, a live terminal and separate sessions for local players.
 - Added detached log and server windows and ZIP export for troubleshooting.
 - Added checks for incompatible mods and a review step for missing Modrinth dependencies.

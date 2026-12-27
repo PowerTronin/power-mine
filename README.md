@@ -211,7 +211,9 @@ On this development machine it is also installed as the local Codex plugin `powe
 
 ## License
 
-Power Mine is licensed under the GNU General Public License v3.0. See [LICENSE](LICENSE).
+Power Mine 0.3.0 uses the Apache License 2.0. See [LICENSE](LICENSE) and
+[NOTICE](NOTICE) for license terms and attribution. Run `power-mine --license`
+to read both files from the packaged launcher.
 
 ## Development
 

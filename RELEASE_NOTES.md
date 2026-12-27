@@ -2,6 +2,8 @@
 
 This release adds local multiplayer, mod compatibility checks and clearer feedback when Minecraft starts or fails to open.
 
+Power Mine 0.3.0 is licensed under [Apache-2.0](https://github.com/PowerTronin/power-mine/blob/v0.3.0/LICENSE). See [NOTICE](https://github.com/PowerTronin/power-mine/blob/v0.3.0/NOTICE) for attribution.
+
 ## What's new
 
 - Create and manage local servers from Home or Library. Open the server terminal in a separate window and launch multiple offline players with separate folders.

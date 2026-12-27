@@ -126,9 +126,8 @@ install -m 0755 "$BIN_PATH" "$DEB_ROOT/opt/$APP_ID/$BIN_NAME"
 ln -s "/opt/$APP_ID/$BIN_NAME" "$DEB_ROOT/usr/bin/$BIN_NAME"
 install -m 0644 "$ROOT_DIR/build/appicon.png" "$DEB_ROOT/usr/share/icons/hicolor/256x256/apps/$APP_ID.png"
 
-if [ -f "$ROOT_DIR/LICENSE" ]; then
-  install -m 0644 "$ROOT_DIR/LICENSE" "$DEB_ROOT/usr/share/doc/$PACKAGE_NAME/copyright"
-fi
+install -m 0644 "$ROOT_DIR/LICENSE" "$DEB_ROOT/usr/share/doc/$PACKAGE_NAME/copyright"
+install -m 0644 "$ROOT_DIR/NOTICE" "$DEB_ROOT/usr/share/doc/$PACKAGE_NAME/NOTICE"
 
 cat >"$DEB_ROOT/usr/share/applications/$APP_ID.desktop" <<EOF
 [Desktop Entry]

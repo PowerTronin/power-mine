@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"embed"
+	"fmt"
 	"os"
 	"time"
 
@@ -14,9 +15,18 @@ import (
 //go:embed all:frontend/dist
 var assets embed.FS
 
+//go:embed LICENSE
+var licenseText string
+
+//go:embed NOTICE
+var noticeText string
+
 func main() {
 	if len(os.Args) > 1 {
 		switch os.Args[1] {
+		case "--license":
+			fmt.Print(noticeText, "\n", licenseText)
+			return
 		case "headless":
 			os.Exit(runHeadless(context.Background(), os.Args[2:]))
 		case nativeWindowCommand:

@@ -27,6 +27,10 @@ tasks.withType(JavaCompile).configureEach {
 }
 
 processResources {
+    from('..') {
+        include 'LICENSE', 'NOTICE'
+        into 'META-INF'
+    }
     inputs.property 'version', project.version
     filesMatching('fabric.mod.json') {
         expand 'version': project.version

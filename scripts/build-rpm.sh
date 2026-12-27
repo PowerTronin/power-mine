@@ -13,7 +13,7 @@ WAILS="${WAILS:-wails}"
 DIST_DIR="${DIST_DIR:-$ROOT_DIR/dist}"
 RPM_WORK_DIR="${RPM_WORK_DIR:-$ROOT_DIR/build/rpm}"
 WAILS_BUILD_TAGS="${WAILS_BUILD_TAGS:-}"
-LICENSE_ID="${LICENSE_ID:-GPL-3.0-only}"
+LICENSE_ID="${LICENSE_ID:-Apache-2.0}"
 HOMEPAGE="${HOMEPAGE:-https://github.com/PowerTronin/power-mine}"
 RELEASE="${RELEASE:-1}"
 
@@ -115,11 +115,7 @@ install -d -m 0755 \
 install -m 0755 "$BIN_PATH" "$RPM_TOPDIR/SOURCES/$BIN_NAME"
 install -m 0644 "$ROOT_DIR/build/appicon.png" "$RPM_TOPDIR/SOURCES/$APP_ID.png"
 
-if [ -f "$ROOT_DIR/LICENSE" ]; then
-  install -m 0644 "$ROOT_DIR/LICENSE" "$RPM_TOPDIR/SOURCES/LICENSE"
-else
-  : >"$RPM_TOPDIR/SOURCES/LICENSE"
-fi
+install -m 0644 "$ROOT_DIR/LICENSE" "$ROOT_DIR/NOTICE" "$RPM_TOPDIR/SOURCES/"
 
 cat >"$RPM_TOPDIR/SOURCES/$APP_ID.desktop" <<EOF
 [Desktop Entry]
@@ -143,6 +139,7 @@ Source0:        $BIN_NAME
 Source1:        $APP_ID.png
 Source2:        LICENSE
 Source3:        $APP_ID.desktop
+Source4:        NOTICE
 Requires:       ca-certificates
 
 %description
@@ -163,6 +160,7 @@ install -m 0755 %{SOURCE0} %{buildroot}/opt/$APP_ID/$BIN_NAME
 ln -s ../../opt/$APP_ID/$BIN_NAME %{buildroot}%{_bindir}/$BIN_NAME
 install -m 0644 %{SOURCE1} %{buildroot}%{_datadir}/icons/hicolor/256x256/apps/$APP_ID.png
 install -m 0644 %{SOURCE2} %{buildroot}%{_licensedir}/%{name}/LICENSE
+install -m 0644 %{SOURCE4} %{buildroot}%{_licensedir}/%{name}/NOTICE
 install -m 0644 %{SOURCE3} %{buildroot}%{_datadir}/applications/$APP_ID.desktop
 
 %files
@@ -171,6 +169,7 @@ install -m 0644 %{SOURCE3} %{buildroot}%{_datadir}/applications/$APP_ID.desktop
 %{_datadir}/applications/$APP_ID.desktop
 %{_datadir}/icons/hicolor/256x256/apps/$APP_ID.png
 %license %{_licensedir}/%{name}/LICENSE
+%license %{_licensedir}/%{name}/NOTICE
 EOF
 
 rpmbuild \

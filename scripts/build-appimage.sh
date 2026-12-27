@@ -114,6 +114,7 @@ mkdir -p \
 
 cp "$BIN_PATH" "$APPDIR/usr/bin/$BIN_NAME"
 chmod +x "$APPDIR/usr/bin/$BIN_NAME"
+install -Dm0644 -t "$APPDIR/usr/share/licenses/$APP_ID" "$ROOT_DIR/LICENSE" "$ROOT_DIR/NOTICE"
 
 cp "$ROOT_DIR/build/appicon.png" "$APPDIR/$APP_ID.png"
 cp "$ROOT_DIR/build/appicon.png" "$APPDIR/usr/share/icons/hicolor/256x256/apps/$APP_ID.png"
